@@ -1141,7 +1141,7 @@ void paintBrand(State *st, const Gfx &g, double mid) {
     g.rfill(tx - 1.1, ty - 1.1, tx + 1.1, ty + 1.1, 1.1, RGB(0x9D, 0xEB, 0xC0)); // touchdown: the mint dot
   }
   g.textBase(st->fWord, kInk, "OLAAF", 56, mid - 15 + 20 * 0.705);
-  g.textBase(st->fTiny, kMute, "V " OLAAF_VERSION_STRING " beta", 57, mid + 15);
+  g.textBase(st->fTiny, kMute, "V " OLAAF_VERSION_STRING, 57, mid + 15);
 }
 
 void paintTopBar(State *st, const Gfx &g) {
@@ -1154,7 +1154,7 @@ void paintTopBar(State *st, const Gfx &g) {
   double wordR = brandRight(st, g);
   if (st->themeMenu) g.rbox(10, mid - 21, wordR + 6, mid + 21, 8, kBlue, kBlueSoft); // the menu is open
   addHit(st, 10, mid - 21, wordR + 6, mid + 21, H_THEME, 0,
-         "OLAAF " OLAAF_VERSION_STRING " beta, developed with AI assistance. dmajorsound.com");
+         "OLAAF " OLAAF_VERSION_STRING ", developed with AI assistance. dmajorsound.com");
   paintBrand(st, g, mid); // (its update note is clicked on its own)
   g.fill(wordR + 14, mid - 16, wordR + 15, mid + 16, kLine);
 
@@ -2502,7 +2502,7 @@ void paintOptions(State *st, const Gfx &g) {
          "Choose a folder that holds media. All its subfolders are searched, and OLAAF remembers it for the next import.");
   y += 28;
   g.fill(px + 16, y, px + kOpW - 16, y + 1, kLine);
-  g.text(st->fTag, kMute, "V " OLAAF_VERSION_STRING " beta developed with AI assistance \xc2\xb7 dmajorsound.com", px + 16, y + 4, px + kOpW - 16,
+  g.text(st->fTag, kMute, "V " OLAAF_VERSION_STRING " developed with AI assistance \xc2\xb7 dmajorsound.com", px + 16, y + 4, px + kOpW - 16,
          y + 24, DT_LEFT);
 }
 
@@ -2769,7 +2769,7 @@ void paintHelp(State *st, const Gfx &g) {
          "Set where the AAF starts in REAPER on top, choose what comes along under Options, then Import. "
          "Clip gain, fades, folders and video",
          l + 24, y + 8, l + w - 24, y + 26, DT_LEFT);
-  g.text(st->fSmall, kMute, "come into REAPER as you see them here. V " OLAAF_VERSION_STRING " beta \xc2\xb7 dmajorsound.com", l + 24, y + 26,
+  g.text(st->fSmall, kMute, "come into REAPER as you see them here. V " OLAAF_VERSION_STRING " \xc2\xb7 dmajorsound.com", l + 24, y + 26,
          l + w - 24, y + 44, DT_LEFT);
 }
 

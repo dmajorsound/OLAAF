@@ -209,7 +209,7 @@ void paint(HWND hwnd, HDC dc, Ui *ui) {
 
   // footer
   fill(dc, pl, S(302), pr, S(303), kLine);
-  text(dc, ui->fTag, kMute, "V " OLAAF_VERSION_STRING " beta developed with AI assistance", pl, S(306), pr, S(324), DT_LEFT);
+  text(dc, ui->fTag, kMute, "V " OLAAF_VERSION_STRING " developed with AI assistance", pl, S(306), pr, S(324), DT_LEFT);
 
 }
 
