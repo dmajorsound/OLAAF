@@ -1274,10 +1274,48 @@ void paintTopBar(State *st, const Gfx &g) {
       if (!fits) // the full names are in each tab's hint
         for (int k = 0; k < nReels; k++) use[(size_t)k] = std::to_string(k + 1);
     }
+    // still too many (a moved timecode takes room too): only the tabs around the shown one, with < > at the
+    // edges that step to the previous / next AAF (like Shift + arrow). The count and the switch go first.
+    int lo = 0, hi = nReels - 1, cur = 0;
+    for (int k = 0; k < nReels; k++)
+      if (shown[(size_t)k] == st->reel) cur = k;
+    const double arrW = 22;
+    bool scroll = false;
+    {
+      double all = tabsW(tf, use);
+      double tabsRoom = avail - updW - 2; // the tabs may use the room of the count and the switch
+      if (all > tabsRoom) {
+        scroll = true;
+        auto tabW = [&](int k) { return g.width(tf, use[(size_t)k]) + 20 + (k == cur ? xW : 0) + gap; };
+        double w = plusW + 2 * (arrW + gap) + tabW(cur);
+        lo = hi = cur;
+        for (bool grew = true; grew;) {
+          grew = false;
+          if (hi + 1 < nReels && w + tabW(hi + 1) <= tabsRoom) { w += tabW(++hi); grew = true; }
+          if (lo > 0 && w + tabW(lo - 1) <= tabsRoom) { w += tabW(--lo); grew = true; }
+        }
+      }
+    }
     static std::vector<std::string> tabTips;
     tabTips.resize((size_t)nReels);
     double x = x0;
-    for (int k = 0; k < nReels; k++) {
+    // a < or > step: warn color when an AAF hidden on that side lands on top of another one
+    auto stepArrow = [&](bool left) {
+      int to = left ? cur - 1 : cur + 1;
+      bool can = to >= 0 && to < nReels, warn = false;
+      for (int k = left ? 0 : hi + 1; k < (left ? lo : nReels); k++) warn = warn || over[(size_t)k];
+      g.rbox(x, mid - 22, x + arrW, mid, 8, warn ? kWarn : kLine, kFace);
+      g.text(st->fBody, can ? (warn ? kWarn : kInk) : kLine, left ? "\xe2\x80\xb9" : "\xe2\x80\xba", x, mid - 23, x + arrW, mid - 1, DT_CENTER);
+      if (can) {
+        static std::string stepTip[2];
+        stepTip[left ? 0 : 1] = (left ? "Previous AAF: " : "Next AAF: ") + labels[(size_t)to] + " (Shift + " + (left ? "\xe2\x86\x90" : "\xe2\x86\x92") +
+                                "). " + strprintf("%d AAFs in all.", nReels);
+        addHit(st, x, mid - 22, x + arrW, mid, H_REEL, shown[(size_t)to], stepTip[left ? 0 : 1].c_str());
+      }
+      x += arrW + gap;
+    };
+    if (scroll) stepArrow(true);
+    for (int k = lo; k <= hi; k++) {
       int i = shown[(size_t)k];
       bool on = i == st->reel;
       double w = g.width(tf, use[(size_t)k]) + 20 + (on ? xW : 0);
@@ -1300,28 +1338,38 @@ void paintTopBar(State *st, const Gfx &g) {
       }
       x += w + gap;
     }
+    if (scroll) stepArrow(false);
     g.rbox(x, mid - 21, x + plusW - 4, mid - 1, 10, kLine, kFace);
     g.text(st->fBody, kInk, "+", x, mid - 22, x + plusW - 4, mid - 1, DT_CENTER);
     addHit(st, x, mid - 22, x + plusW - 4, mid, H_REEL_ADD, 0, plusTip);
     x += plusW + 4;
-    { // all AAFs together: how many REAPER tracks the import makes
+    { // all AAFs together: how many REAPER tracks the import makes, and the same / own tracks switch.
+      // When the header is full (a moved timecode adds its Reset button), the count goes first (the Import
+      // button says it too), then the switch gets its short name; it never runs into what is right of it.
       static std::string allTip;
       int all = totalTracks(st, &allTip);
       std::string al = strprintf("%d tracks in all", all);
       double aw = g.width(st->fSmall, al);
-      g.text(st->fSmall, kMute, al, x, mid - 22, x + aw + 2, mid, DT_LEFT);
-      addHit(st, x, mid - 22, x + aw + 2, mid, H_NONE, 0, allTip.c_str());
-      x += aw + 4;
-      // same tracks for all AAFs, or each its own: click to switch
+      const double xEnd = x0 + avail;
       const char *ml = st->opt->reelsShareTracks ? "same tracks" : "own tracks";
       double mw = g.width(st->fSmall, ml) + 16;
-      g.rbox(x, mid - 20, x + mw, mid - 2, 9, kLine, kFace);
-      g.text(st->fSmall, kInk, ml, x, mid - 20, x + mw, mid - 2, DT_CENTER);
-      addHit(st, x, mid - 21, x + mw, mid - 1, H_REEL_MODE, 0,
-             st->opt->reelsShareTracks
-                 ? "Same tracks: tracks with the same name share one REAPER track (each AAF's automation stays in its own time). Click: every AAF gets its own tracks."
-                 : "Own tracks: every AAF gets its own REAPER tracks (the reel in the name). Click: tracks with the same name share one track.");
-      x += mw + 4;
+      if (x + aw + 4 + mw <= xEnd) {
+        g.text(st->fSmall, kMute, al, x, mid - 22, x + aw + 2, mid, DT_LEFT);
+        addHit(st, x, mid - 22, x + aw + 2, mid, H_NONE, 0, allTip.c_str());
+        x += aw + 4;
+      } else if (x + mw > xEnd) {
+        ml = st->opt->reelsShareTracks ? "same" : "own";
+        mw = g.width(st->fSmall, ml) + 16;
+      }
+      if (x + mw <= xEnd) { // same tracks for all AAFs, or each its own: click to switch
+        g.rbox(x, mid - 20, x + mw, mid - 2, 9, kLine, kFace);
+        g.text(st->fSmall, kInk, ml, x, mid - 20, x + mw, mid - 2, DT_CENTER);
+        addHit(st, x, mid - 21, x + mw, mid - 1, H_REEL_MODE, 0,
+               st->opt->reelsShareTracks
+                   ? "Same tracks: tracks with the same name share one REAPER track (each AAF's automation stays in its own time). Click: every AAF gets its own tracks."
+                   : "Own tracks: every AAF gets its own REAPER tracks (the reel in the name). Click: tracks with the same name share one track.");
+        x += mw + 4;
+      }
     }
     nmW = x - x0;
   } else {
@@ -5833,6 +5881,7 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
       st.reelAsk = true;
     }
     if (getenv("OLAAF_OWN")) opt.reelsShareTracks = false;
+    if (const char *sr = getenv("OLAAF_SHOWREEL")) st.reel = atoi(sr); // header test: this tab marked as the shown one
   }
   if (getenv("OLAAF_LONGNAME") && imp.session().tracks.size() > 1) {
     imp.session().tracks[0].name = "Dialog_Boom_Szene_12_Take_3_Close_Mic_Rechts";
