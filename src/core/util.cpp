@@ -11,6 +11,12 @@
 #include <cstdarg>
 #include <cstdio>
 #include <filesystem>
+#include <chrono>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -145,6 +151,54 @@ void trimSubfolders(const std::string &dir, uint64_t maxBytes) {
     fs::remove_all(d.second.first, e4);
     if (!e4) total -= d.second.second;
   }
+}
+
+std::string sessionTempFolder() {
+  std::error_code ec;
+  fs::path t = fs::temp_directory_path(ec);
+  if (ec || t.empty()) return "";
+#ifdef _WIN32
+  unsigned long pid = (unsigned long)_getpid();
+#else
+  unsigned long pid = (unsigned long)getpid();
+#endif
+  return (t / ("OLAAF-" + std::to_string(pid))).u8string();
+}
+
+void cleanOldTempFolders() {
+  std::error_code ec;
+  fs::path t = fs::temp_directory_path(ec);
+  if (ec || t.empty()) return;
+  auto now = fs::file_time_type::clock::now();
+  for (fs::directory_iterator it(t, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code e2;
+    std::string n = it->path().filename().u8string();
+    if (n.rfind("OLAAF-", 0) != 0 || !it->is_directory(e2)) continue;
+    fs::file_time_type newest = it->last_write_time(e2);
+    for (fs::recursive_directory_iterator f(it->path(), e2), fe; !e2 && f != fe; f.increment(e2)) {
+      std::error_code e3;
+      auto w = f->last_write_time(e3);
+      if (!e3 && w > newest) newest = w;
+    }
+    if (now - newest > std::chrono::hours(24)) fs::remove_all(it->path(), e2);
+  }
+}
+
+bool removeTree(const std::string &dir) {
+  if (dir.empty()) return true;
+  std::error_code ec;
+  fs::remove_all(P(dir), ec);
+  return !fs::exists(P(dir), ec);
+}
+
+std::vector<std::string> listFiles(const std::string &dir) {
+  std::vector<std::string> out;
+  std::error_code ec;
+  for (fs::directory_iterator it(P(dir), ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code e2;
+    if (it->is_regular_file(e2)) out.push_back(it->path().filename().u8string());
+  }
+  return out;
 }
 
 bool makeDirs(const std::string &path) {

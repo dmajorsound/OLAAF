@@ -63,6 +63,7 @@ extern char **environ;
 #define REAPERAPI_WANT_AddProjectMarker2
 #define REAPERAPI_WANT_GetExtState
 #define REAPERAPI_WANT_SetExtState
+#define REAPERAPI_WANT_DeleteExtState
 #define REAPERAPI_WANT_Main_OnCommand
 #define REAPERAPI_WANT_PreventUIRefresh
 #define REAPERAPI_WANT_SetMediaTrackInfo_Value
@@ -492,6 +493,112 @@ static void copyTextToClipboard(HWND hwnd, const std::string &text) {
   CloseClipboard();
 }
 
+// ---------------------------------------------------------------- choices per AAF in REAPER's settings
+// Section "olAAF.choices": "index" lists the AAFs, newest first (the last 40 are kept); each AAF's text is
+// stored escaped (no line breaks, tabs or edge spaces in an ini value) in parts of 3000 characters.
+static const char *kChoicesSec = "olAAF.choices";
+static const size_t kChoicesKeep = 40, kChoicesPart = 3000;
+
+static std::string choicesEscape(const std::string &t) {
+  std::string o;
+  for (char c : t) {
+    if (c == '\\') o += "\\\\";
+    else if (c == '\n') o += "\\n";
+    else if (c == '\r') o += "\\r";
+    else if (c == '\t') o += "\\t";
+    else if (c == ' ') o += "\\s";
+    else o += c;
+  }
+  return o;
+}
+
+static std::string choicesUnescape(const std::string &t) {
+  std::string o;
+  for (size_t i = 0; i < t.size(); i++) {
+    if (t[i] != '\\' || i + 1 >= t.size()) { o += t[i]; continue; }
+    char n = t[++i];
+    o += n == 'n' ? '\n' : n == 'r' ? '\r' : n == 't' ? '\t' : n == 's' ? ' ' : n;
+  }
+  return o;
+}
+
+static std::vector<std::string> choicesIndex() {
+  std::vector<std::string> v;
+  const char *idx = GetExtState(kChoicesSec, "index");
+  std::string all = idx ? idx : "";
+  size_t a = 0;
+  while (a < all.size()) {
+    size_t e = all.find(',', a);
+    if (e == std::string::npos) e = all.size();
+    if (e > a) v.push_back(all.substr(a, e - a));
+    a = e + 1;
+  }
+  return v;
+}
+
+static void choicesForget(const std::string &key) {
+  const char *n = GetExtState(kChoicesSec, (key + ".n").c_str());
+  int parts = n ? atoi(n) : 0;
+  for (int i = 0; i < parts; i++) DeleteExtState(kChoicesSec, strprintf("%s.%d", key.c_str(), i).c_str(), true);
+  DeleteExtState(kChoicesSec, (key + ".n").c_str(), true);
+}
+
+static std::string loadChoicesSetting(const std::string &name) {
+  std::string key = name.substr(0, name.find('.'));
+  const char *n = GetExtState(kChoicesSec, (key + ".n").c_str());
+  int parts = n ? atoi(n) : 0;
+  std::string esc;
+  for (int i = 0; i < parts; i++) {
+    const char *v = GetExtState(kChoicesSec, strprintf("%s.%d", key.c_str(), i).c_str());
+    if (!v) return "";
+    esc += v;
+  }
+  return choicesUnescape(esc);
+}
+
+static void saveChoicesSetting(const std::string &name, const std::string &text) {
+  std::string key = name.substr(0, name.find('.'));
+  choicesForget(key);
+  std::string esc = choicesEscape(text);
+  int parts = 0;
+  for (size_t a = 0; a < esc.size(); a += kChoicesPart, parts++) {
+    size_t len = std::min(kChoicesPart, esc.size() - a);
+    if (len > 1 && esc[a + len - 1] == '\\') len--; // never split an escape
+    SetExtState(kChoicesSec, strprintf("%s.%d", key.c_str(), parts).c_str(), esc.substr(a, len).c_str(), true);
+    a -= kChoicesPart - len;
+  }
+  SetExtState(kChoicesSec, (key + ".n").c_str(), std::to_string(parts).c_str(), true);
+  std::vector<std::string> idx = choicesIndex(), keep{key};
+  for (auto &k : idx)
+    if (k != key) {
+      if (keep.size() < kChoicesKeep) keep.push_back(k);
+      else choicesForget(k);
+    }
+  std::string all;
+  for (auto &k : keep) all += (all.empty() ? "" : ",") + k;
+  SetExtState(kChoicesSec, "index", all.c_str(), true);
+}
+
+// OLAAF up to 1.0.2 kept peaks, unpacked audio and choices in <REAPER resource folder>/OLAAF:
+// the choices move into the settings, then the folder goes
+static void moveOldOlaafFolder() {
+  std::string old = joinPath(GetResourcePath(), "OLAAF");
+  if (!fileExists(old)) return;
+  std::string dir = joinPath(old, "choices");
+  for (auto &f : listFiles(dir)) {
+    if (lower(fileExt(f)) != "txt") continue;
+    std::string text;
+    if (FILE *fp = openUtf8(joinPath(dir, f), "rb")) {
+      char buf[65536];
+      size_t n;
+      while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) text.append(buf, n);
+      fclose(fp);
+    }
+    if (!text.empty() && loadChoicesSetting(f).empty()) saveChoicesSetting(f, text);
+  }
+  removeTree(old);
+}
+
 static DialogHost makeHost() {
   DialogHost h;
   h.askText = [](const char *title, const char *caption, std::string *value) {
@@ -527,32 +634,15 @@ static DialogHost makeHost() {
   h.openUrl = [](const std::string &url) { openWebPage(url); };
   h.revealFile = [](const std::string &path) { revealInFileBrowser(path); };
   h.copyText = [](HWND hwnd, const std::string &text) { copyTextToClipboard(hwnd, text); };
-  // waveforms already read stay on disk: <REAPER resource folder>/OLAAF/peaks
-  PeakCache::setDiskFolder(joinPath(GetResourcePath(), "OLAAF/peaks"));
-  // embedded audio unpacked for the dialog: <REAPER resource folder>/OLAAF/embedded/<AAF>, the newest 5 GB stay
-  trimSubfolders(joinPath(GetResourcePath(), "OLAAF/embedded"), 5000ull << 20);
+  // waveforms and embedded audio unpacked for the dialog: only in this REAPER's temp folder, deleted
+  // after the import (or when the window closes without one). Nothing goes into REAPER's own folders.
+  PeakCache::setDiskFolder(joinPath(sessionTempFolder(), "peaks"));
   h.embeddedDir = [](const std::string &aafPath) {
-    return joinPath(joinPath(GetResourcePath(), "OLAAF/embedded"), embeddedCacheName(aafPath));
+    return joinPath(joinPath(sessionTempFolder(), "embedded"), embeddedCacheName(aafPath));
   };
-  // the choices per AAF: <REAPER resource folder>/OLAAF/choices/<name>
-  h.loadChoices = [](const std::string &name) {
-    std::string text;
-    if (FILE *f = openUtf8(joinPath(joinPath(GetResourcePath(), "OLAAF/choices"), name), "rb")) {
-      char buf[65536];
-      size_t n;
-      while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
-      fclose(f);
-    }
-    return text;
-  };
-  h.saveChoices = [](const std::string &name, const std::string &text) {
-    std::string dir = joinPath(GetResourcePath(), "OLAAF/choices");
-    makeDirs(dir);
-    if (FILE *f = openUtf8(joinPath(dir, name), "wb")) {
-      fwrite(text.data(), 1, text.size(), f);
-      fclose(f);
-    }
-  };
+  // the choices per AAF live in REAPER's extension settings (reaper-extstate.ini)
+  h.loadChoices = [](const std::string &name) { return loadChoicesSetting(name); };
+  h.saveChoices = [](const std::string &name, const std::string &text) { saveChoicesSetting(name, text); };
   h.getSetting = [](const char *key) {
     const char *v = GetExtState("olAAF", key);
     return std::string(v ? v : "");
@@ -989,6 +1079,7 @@ static void importIntoProject() {
       else if (!e.empty()) ShowMessageBox(e.c_str(), "OLAAF", 0);
     }
     delete p;
+    removeTree(sessionTempFolder()); // the import has copied what it needs into the project
   });
   if (!h) delete p; // one is open already (brought to the front)
 }
@@ -1094,6 +1185,7 @@ static accelerator_register_t g_accel = {translateAccel, true, nullptr};
 extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_HINSTANCE hInstance,
                                                                  reaper_plugin_info_t *rec) {
   if (!rec) {
+    removeTree(sessionTempFolder());
     plugin_register("-hookcommand2", (void *)onAction);
     plugin_register("-projectimport", &g_projImport);
     plugin_register("-hookcustommenu", (void *)menuHook);
@@ -1102,6 +1194,8 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
   }
   if (rec->caller_version != REAPER_PLUGIN_VERSION || !rec->GetFunc) return 0;
   if (REAPERAPI_LoadAPI(rec->GetFunc) != 0) return 0;
+  moveOldOlaafFolder();
+  cleanOldTempFolders();
   progressSetInstance((void *)hInstance);
   dialogSetInstance((void *)hInstance);
 
