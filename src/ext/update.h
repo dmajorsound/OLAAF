@@ -8,7 +8,7 @@
 #include <string>
 
 namespace olaaf {
-#define OLAAF_VERSION_STRING "1.0.1"
+#define OLAAF_VERSION_STRING "1.0.2"
 
 void updateCheckStart();
 // 0 still asking, 1 a newer release (tag and page filled in), 2 nothing newer or no answer

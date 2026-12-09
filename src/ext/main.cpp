@@ -1004,16 +1004,44 @@ static bool onAction(KbdSectionInfo *sec, int command, int val, int val2, int re
 
 // ---------------------------------------------------------------- Extensions menu
 
+// All dmajorsound REAPER extensions share one submenu: Extensions > dmajorsound > <tool> > <items>.
+// Whichever loads first makes "dmajorsound"; the others find it by its name and add their own
+// submenu, so it never shows twice. Every tool uses this same helper.
+static HMENU findOrAddSubmenu(HMENU parent, const char *name) {
+  int n = GetMenuItemCount(parent);
+  for (int i = 0; i < n; i++) {
+    char buf[256] = "";
+    MENUITEMINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    mi.fMask = MIIM_TYPE | MIIM_SUBMENU;
+    mi.dwTypeData = buf;
+    mi.cch = sizeof(buf);
+    if (GetMenuItemInfo(parent, i, TRUE, &mi) && mi.hSubMenu && !strcmp(buf, name)) return mi.hSubMenu;
+  }
+  HMENU sub = CreatePopupMenu();
+  MENUITEMINFO mi;
+  memset(&mi, 0, sizeof(mi));
+  mi.cbSize = sizeof(mi);
+  mi.fMask = MIIM_TYPE | MIIM_SUBMENU;
+  mi.fType = MFT_STRING;
+  mi.hSubMenu = sub;
+  mi.dwTypeData = (char *)name;
+  InsertMenuItem(parent, 0, TRUE, &mi); // on top: the extensions' own entries come before third-party submenus
+  return sub;
+}
+
 static void menuHook(const char *menuId, void *menu, int flag) {
   if (flag != 0 || !menu || !g_cmdImport || strcmp(menuId, "Main extensions")) return;
+  HMENU tool = findOrAddSubmenu(findOrAddSubmenu((HMENU)menu, "dmajorsound"), "OLAAF");
   MENUITEMINFO mi;
   memset(&mi, 0, sizeof(mi));
   mi.cbSize = sizeof(mi);
   mi.fMask = MIIM_TYPE | MIIM_ID;
   mi.fType = MFT_STRING;
   mi.wID = (UINT)g_cmdImport;
-  mi.dwTypeData = (char *)"OLAAF: Import AAF...";
-  InsertMenuItem((HMENU)menu, GetMenuItemCount((HMENU)menu), TRUE, &mi);
+  mi.dwTypeData = (char *)"Import AAF...";
+  InsertMenuItem(tool, GetMenuItemCount(tool), TRUE, &mi);
 }
 
 // ---------------------------------------------------------------- project import (.aaf as project)
