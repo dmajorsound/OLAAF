@@ -29,8 +29,18 @@ extern char **environ;
 
 namespace olaaf {
 
-static const char *kHost = "api.github.com";
-static const char *kPath = "/repos/dmajorsound/OLAAF/releases?per_page=1"; // newest, betas included
+// Where the newest release (betas included) comes from, in this order. All three answer in the shape of GitHub's API
+// ("tag_name", "html_url", "assets"). GitHub's API allows only 60 requests an hour per internet connection (a whole
+// school shares one), so it is the last resort: the first two are plain files that have no such limit.
+struct Source {
+  const char *host;
+  const char *path;
+};
+static const Source kSources[] = {
+    {"dmajorsound.com", "/software/dl.php?t=olaaf&info=release"},
+    {"raw.githubusercontent.com", "/dmajorsound/Collector/versions/releases/OLAAF.json"},
+    {"api.github.com", "/repos/dmajorsound/OLAAF/releases?per_page=1"},
+};
 
 static std::atomic<int> g_state{0};
 static std::atomic<bool> g_started{false};
@@ -43,14 +53,15 @@ static std::string g_dlPath, g_dlError, g_folder;
 static const char *kAssetBase = "https://github.com/dmajorsound/OLAAF/releases/download/";
 
 #ifdef _WIN32
-static bool fetch(std::string *out) {
+static bool fetch(const Source &src, std::string *out) {
   bool ok = false;
   HINTERNET s = WinHttpOpen(L"OLAAF/" OLAAF_VERSION_STRING, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                             WINHTTP_NO_PROXY_BYPASS, 0);
   if (!s) return false;
   WinHttpSetTimeouts(s, 4000, 4000, 4000, 6000);
-  HINTERNET c = WinHttpConnect(s, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
-  HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", L"/repos/dmajorsound/OLAAF/releases?per_page=1", NULL, WINHTTP_NO_REFERER,
+  const std::wstring whost(src.host, src.host + strlen(src.host)), wpath(src.path, src.path + strlen(src.path));  // (ASCII only)
+  HINTERNET c = WinHttpConnect(s, whost.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+  HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", wpath.c_str(), NULL, WINHTTP_NO_REFERER,
                                        WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
                   : NULL;
   if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
@@ -81,10 +92,10 @@ static size_t curlWrite(char *p, size_t a, size_t b, void *u) {
   s->append(p, a * b);
   return a * b;
 }
-static bool fetch(std::string *out) {
+static bool fetch(const Source &src, std::string *out) {
   CURL *c = curl_easy_init();
   if (!c) return false;
-  std::string url = std::string("https://") + kHost + kPath;
+  std::string url = std::string("https://") + src.host + src.path;
   struct curl_slist *hdr = curl_slist_append(NULL, "Accept: application/vnd.github+json");
   curl_easy_setopt(c, CURLOPT_URL, url.c_str());
   curl_easy_setopt(c, CURLOPT_HTTPHEADER, hdr);
@@ -103,7 +114,7 @@ static bool fetch(std::string *out) {
   return rc == CURLE_OK && code == 200 && !out->empty();
 }
 #else
-static bool fetch(std::string *) { return false; }
+static bool fetch(const Source &, std::string *) { return false; }
 #endif
 
 // the first "key": "value" in the JSON text
@@ -145,7 +156,15 @@ void updateCheckStart() {
   if (g_started.exchange(true)) return; // once per REAPER session
   std::thread([]() {
     std::string js;
-    if (!fetch(&js)) {
+    bool got = false;
+    for (const Source &src : kSources) {
+      js.clear();
+      if (fetch(src, &js) && js.find("\"tag_name\"") != std::string::npos) {   // a release: done
+        got = true;
+        break;
+      }                                                                         // else: this source doesn't answer, the next one
+    }
+    if (!got) {
       g_state = 2;
       return;
     }
