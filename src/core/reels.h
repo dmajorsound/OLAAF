@@ -1,8 +1,9 @@
-// olAAF - AAF import for REAPER
+// OLAAF - AAF import for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// Several AAFs (reels) in one import: each at its own timecode (plus the offset chosen for it),
-// tracks with the same name share one REAPER track.
+// Several AAFs (reels) in one import: each lands at its own timecode (plus the offset chosen for it), and tracks with
+// the same name can share one REAPER track. This file names the reels for the tabs, checks whether AAFs belong
+// together, and combines their sessions into one.
 
 #pragma once
 #include "model.h"
@@ -12,16 +13,17 @@
 
 namespace olaaf {
 
-// short names for the reel tabs: the AAF names, or "Reel 1", "Reel 2" when they don't fit
+// Returns a short name for a reel tab: the AAF's name, or "Reel 1", "Reel 2" ... when it doesn't fit.
 std::string reelLabel(const Session &s, int index);
 
-// "Reel 1", "Reel 2" when every name numbers its reel ("Film_Reel1_v3", "Rolle 02"), else empty
+// Returns "Reel 1", "Reel 2" ... when every name numbers its reel ("Show_Reel1_mix", "Rolle 02"), else an empty list.
 std::vector<std::string> reelNumberLabels(const std::vector<std::string> &names);
 
-// the part that tells the reels apart: "Film_Rolle_1_Mix_v12", "Film_Rolle_2_Mix_v12" -> "Rolle_1", "Rolle_2"
+// Returns the part of each name that tells the reels apart: "Show_Rolle_1_Mix_v2", "Show_Rolle_2_Mix_v2" ->
+// "Rolle_1", "Rolle_2".
 std::vector<std::string> reelShortLabels(const std::vector<std::string> &names);
 
-// Do two reels land on top of each other? (start / end in REAPER time)
+// True when two reels land on top of each other (start and end in REAPER time).
 bool reelsOverlap(double a0, double a1, double b0, double b1);
 
 // Do these AAFs belong to the same film? Yes when their names number the reels ("Reel 1", "Rolle 2")

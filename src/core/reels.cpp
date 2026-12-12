@@ -1,5 +1,8 @@
-// olAAF - AAF import for REAPER
+// OLAAF - AAF import for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
+//
+// Reels: naming them for the tabs, deciding whether several AAFs belong to one film, and combining their sessions
+// into one (see reels.h).
 
 #include "reels.h"
 #include "util.h"
@@ -13,14 +16,17 @@
 
 namespace olaaf {
 
+// Returns the AAF's file name without extension, or "Reel <n>" when the session has no file name.
 std::string reelLabel(const Session &s, int index) {
   std::string n = stemName(s.aafPath);
   return n.empty() ? strprintf("Reel %d", index + 1) : n;
 }
 
+// True for the characters that separate the words of a file name.
 static bool isSep(char c) { return c == '_' || c == ' ' || c == '-' || c == '.'; }
 
-// "Film_Reel1_v3" -> "Reel 1", "Rolle_02" -> "Rolle 2" ("" when the name has no reel number)
+// Finds a reel word with a number in a name: "Show_Reel1_mix" -> "Reel 1", "Rolle_02" -> "Rolle 2". English and German
+// words for reel, act and part count. Returns "" when the name has no reel number.
 static std::string reelWord(const std::string &name) {
   static const char *words[] = {"reel", "rolle", "akt", "act", "part", "teil"};
   std::string l = lower(name);
@@ -41,6 +47,8 @@ static std::string reelWord(const std::string &name) {
   return "";
 }
 
+// Returns the reel word of every name, but only when every name has one and no two are the same; otherwise an empty
+// list.
 std::vector<std::string> reelNumberLabels(const std::vector<std::string> &names) {
   std::vector<std::string> r;
   std::set<std::string> seen;
@@ -50,13 +58,16 @@ std::vector<std::string> reelNumberLabels(const std::vector<std::string> &names)
   return r;
 }
 
+// Returns short tab labels: the reel numbers when the names have them, otherwise the part of the names between their
+// common beginning and common end (cut at word separators). When that part is very short, the word before it is kept
+// for context.
 std::vector<std::string> reelShortLabels(const std::vector<std::string> &names) {
   if (names.size() < 2) return names;
-  // the names number their reels ("..._Reel1_...", "Rolle 2"): "Reel 1", "Rolle 2", if that tells them apart
+  // The names number their reels ("..._Reel1_...", "Rolle 2"): use "Reel 1", "Rolle 2", if that tells them apart.
   std::vector<std::string> r = reelNumberLabels(names);
   if (!r.empty()) return r;
-  // otherwise the part that differs ("ri8_ftr1_finalblock", "ri8_ftr2_finalblock" -> "ftr1", "ftr2");
-  // names from different projects have nothing in common and stay whole
+  // Otherwise the part that differs ("show_ep1_final", "show_ep2_final" -> "ep1", "ep2"). Names from different
+  // projects have nothing in common and stay whole.
   size_t pre = names[0].size(), suf = names[0].size();
   for (auto &n : names) {
     size_t k = 0;
@@ -83,7 +94,8 @@ std::vector<std::string> reelShortLabels(const std::vector<std::string> &names) 
     tooShort = tooShort || v.size() <= 2;
     out.push_back(v.empty() ? n : v);
   }
-  if (tooShort) { // "1", "2": the word before it stays ("Take_1")
+  // Labels like "1", "2" say too little: the word before them stays ("Take_1").
+  if (tooShort) {
     out.clear();
     for (auto &n : names) {
       size_t b = std::min(prev, n.size()), e = n.size() >= sufCut ? n.size() - sufCut : n.size();
@@ -93,14 +105,17 @@ std::vector<std::string> reelShortLabels(const std::vector<std::string> &names) 
   return out;
 }
 
+// True when the ranges [a0, a1] and [b0, b1] overlap by more than a rounding error.
 bool reelsOverlap(double a0, double a1, double b0, double b1) { return a0 < b1 - 1e-6 && b0 < a1 - 1e-6; }
 
+// A track name as a comparison key: lower case, without blanks at either end.
 static std::string key(const std::string &name) {
   std::string k = lower(name);
   size_t a = k.find_first_not_of(" \t"), b = k.find_last_not_of(" \t");
   return a == std::string::npos ? std::string() : k.substr(a, b - a + 1);
 }
 
+// Returns the comparison keys of all named tracks of a session.
 static std::set<std::string> trackKeys(const Session &s) {
   std::set<std::string> k;
   for (auto &t : s.tracks)
@@ -108,6 +123,8 @@ static std::set<std::string> trackKeys(const Session &s) {
   return k;
 }
 
+// Decides whether several AAFs are reels of one film: yes when their names number the reels, or when every reel
+// shares at least 60 % of its track names with the first one. `why` gets the reason in words.
 bool reelsBelongTogether(const std::vector<Session> &reels, std::string *why) {
   if (reels.size() < 2) return false;
   std::vector<std::string> names;
@@ -128,7 +145,8 @@ bool reelsBelongTogether(const std::vector<Session> &reels, std::string *why) {
   return true;
 }
 
-// the value of an envelope at a time (straight lines between the points)
+// Returns the value of an envelope at a time, with straight lines between the points and the first or last value
+// outside them. An empty envelope has the value `def`.
 static double envValue(const std::vector<GainPoint> &env, double t, double def) {
   if (env.empty()) return def;
   if (t <= env.front().time) return env.front().gain;
@@ -149,6 +167,8 @@ struct EnvPart {
   double volume = 1, pan0 = 0;
 };
 
+// Joins the reels' automation on one shared track: each reel contributes its points inside its own time, framed by
+// its values at its start and end, so it cannot change the level or pan of another reel.
 static std::vector<GainPoint> joinParts(const std::vector<EnvPart> &parts, bool pan) {
   std::vector<GainPoint> out;
   for (auto &p : parts) {
@@ -163,10 +183,16 @@ static std::vector<GainPoint> joinParts(const std::vector<EnvPart> &parts, bool 
   return out;
 }
 
+// Combines the reels into one session. The first reel is the base; every further reel is shifted by its offset, its
+// media, folders, video and markers are appended, its clip ids are moved past the ones in use, and its tracks are
+// either merged into the tracks of the same name or added as tracks of their own. The automation of shared tracks is
+// rebuilt at the end so that each reel's automation stays within its own time.
 Session combineReels(const std::vector<Session> &reels, const std::vector<double> &shift, bool shareTracks) {
   if (reels.empty()) return Session();
   Session out = reels[0];
   auto sh = [&](size_t i) { return i < shift.size() ? shift[i] : 0.0; };
+
+  // Moves everything in a session (clips, automation, video, markers, its range) by d seconds.
   auto shiftAll = [](Session &s, double d) {
     if (d == 0) return;
     for (auto &t : s.tracks) {
@@ -187,7 +213,7 @@ Session combineReels(const std::vector<Session> &reels, const std::vector<double
   }
   out.warnings.clear();
   for (auto &w : reels[0].warnings) out.warnings.push_back(reelLabel(reels[0], 0) + ": " + w);
-  // every reel's automation per combined track (uid), to keep each inside its own time
+  // Every reel's automation per combined track (by uid), to keep each inside its own time.
   std::map<int, std::vector<EnvPart>> parts;
   auto partOf = [](const Track &t, const Session &s) {
     EnvPart p;
@@ -200,7 +226,7 @@ Session combineReels(const std::vector<Session> &reels, const std::vector<double
     return p;
   };
   for (auto &t : out.tracks) parts[t.uid].push_back(partOf(t, out));
-  // short reel names for tracks of their own: "Reel 2", or the part of the AAF name that differs
+  // Short reel names for tracks of their own: "Reel 2", or the part of the AAF name that differs.
   std::vector<std::string> allNames;
   for (size_t i = 0; i < reels.size(); i++) allNames.push_back(reelLabel(reels[i], (int)i));
   std::vector<std::string> shortNames = reelShortLabels(allNames);
@@ -224,7 +250,7 @@ Session combineReels(const std::vector<Session> &reels, const std::vector<double
         for (auto &src : c.sources)
           if (src.media >= 0) src.media += mediaBase;
       }
-      // the same name (and the same "put on" target): one track, unless every AAF keeps its own tracks
+      // The same name (and the same "put on" target) makes one track, unless every AAF keeps its own tracks.
       Track *same = nullptr;
       if (shareTracks)
         for (auto &o : out.tracks)
@@ -235,7 +261,8 @@ Session combineReels(const std::vector<Session> &reels, const std::vector<double
       if (!same) {
         Track n = t;
         n.uid = ++maxUid;
-        if (!shareTracks) { // its own track: the reel in the name, so the tracks can be told apart in REAPER
+        // A track of its own gets the reel in its name, so the tracks can be told apart in REAPER.
+        if (!shareTracks) {
           if (n.aafName.empty()) n.aafName = n.name;
           n.name += " (" + (r < shortNames.size() ? shortNames[r] : label) + ")";
         }
@@ -245,8 +272,8 @@ Session combineReels(const std::vector<Session> &reels, const std::vector<double
         continue;
       }
       uidMap[t.uid] = same->uid;
-      // a different fader level: the reel's events keep their level through their clip gain
-      // (only without automation of its own: then the automation sets the level)
+      // A different fader level: the reel's events keep their level through their clip gain (only without automation
+      // of its own, because then the automation sets the level).
       if (t.volEnv.empty() && std::fabs(t.volume - same->volume) > 1e-6 && same->volume > 0)
         for (auto &c : t.clips) c.gain *= t.volume / same->volume;
       EnvPart p = partOf(t, s);
@@ -256,6 +283,7 @@ Session combineReels(const std::vector<Session> &reels, const std::vector<double
       same->clips.insert(same->clips.end(), t.clips.begin(), t.clips.end());
       if (same->group.empty()) same->group = t.group;
     }
+    // Events that came from a track of this reel now point at the combined track as their home.
     for (auto &t : out.tracks)
       for (auto &c : t.clips)
         if (c.id > idBase) {
@@ -267,8 +295,8 @@ Session combineReels(const std::vector<Session> &reels, const std::vector<double
     out.start = std::min(out.start, s.start);
     out.end = std::max(out.end, s.end);
   }
-  // shared tracks: each reel's volume and pan automation only within its own time, the others' left alone
-  // (a reel without automation keeps its level and pan there)
+  // Shared tracks: each reel's volume and pan automation counts only within its own time, the others' is left alone
+  // (a reel without automation keeps its level and pan there).
   for (auto &t : out.tracks) {
     auto it = parts.find(t.uid);
     if (it == parts.end() || it->second.size() < 2) continue;
@@ -280,9 +308,11 @@ Session combineReels(const std::vector<Session> &reels, const std::vector<double
     std::vector<EnvPart> ps = it->second;
     std::stable_sort(ps.begin(), ps.end(), [](const EnvPart &a, const EnvPart &b) { return a.start < b.start; });
     bool overlap = false;
-    for (size_t k = 1; k < ps.size(); k++) overlap = overlap || reelsOverlap(ps[k - 1].start, ps[k - 1].end, ps[k].start, ps[k].end);
+    for (size_t k = 1; k < ps.size(); k++)
+      overlap = overlap || reelsOverlap(ps[k - 1].start, ps[k - 1].end, ps[k].start, ps[k].end);
     if (overlap && (anyVol || anyPan))
-      out.warnings.push_back("\"" + t.name + "\": reels overlap in time, so their automation on this shared track overlaps too.");
+      out.warnings.push_back("\"" + t.name +
+                             "\": reels overlap in time, so their automation on this shared track overlaps too.");
     if (anyVol) t.volEnv = joinParts(ps, false);
     if (anyPan) t.panEnv = joinParts(ps, true);
   }
