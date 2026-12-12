@@ -6235,8 +6235,7 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     static StartData sd;
     sd.recent.clear();
     if (atoi(getenv("OLAAF_START")) == 2)
-      sd.recent = {imp.session().aafPath, "/Volumes/Projects/Pathologie/AAF/Pathologie_Reel2_v3.aaf",
-                   "/Users/bernd/Desktop/Namib_Edit_V1.aaf"};
+      sd.recent = {imp.session().aafPath, "/data/projectx/aaf/show_reel2.aaf", "/data/projectx/aaf/show_edit_v1.aaf"};
     State ss;
     ss.start = &sd;
     ss.hwnd = (HWND)1;

@@ -229,13 +229,9 @@ int main(int argc, char **argv) {
     printf("%s\n", err.c_str());
     return 1;
   }
-  opt.destDir = "/Users/dmajor/Documents/REAPER Media";
+  opt.destDir = "/data/projectx/audio";
   imp.locateMedia(opt);
   imp.setMergeStereo(true);
-  if (getenv("OLAAF_SHOWCASE")) { // pictures for posts: media found, a tidy file name
-    for (auto &m : imp.session().media) m.foundPath = argv[1];
-    imp.session().aafPath = std::string("/Projects/") + getenv("OLAAF_SHOWCASE");
-  }
   if (imp.session().tracks.size() > 2) imp.session().tracks[2].color = 0xD9822B;
   if (imp.session().tracks.size() > 4) imp.session().tracks[4].import = false;
   int pal = argc > 3 ? atoi(argv[3]) : -1;
@@ -260,14 +256,14 @@ std::string updateAssetUrl() {
   return getenv("OLAAF_NOASSET") ? ""
                                  : "https://github.com/dmajorsound/OLAAF/releases/download/v0.8.7/OLAAF-0.8.7-mac.dmg";
 }
-std::string updateFolder() { return "/Users/bernd/Downloads"; }
+std::string updateFolder() { return "/data/projectx/downloads"; }
 void setUpdateFolder(const std::string &, bool) {}
 void setUpdateFolderSaver(void (*)(const std::string &)) {}
 void updateDownloadStart(bool) {}
 int updateDownloadState(double *progress, std::string *path, std::string *error) { // OLAAF_DL=1 (42 %), 2, 3
   const char *d = getenv("OLAAF_DL");
   if (progress) *progress = 0.42;
-  if (path) *path = "/Users/bernd/Downloads/OLAAF-0.8.7-mac.dmg";
+  if (path) *path = "/data/projectx/downloads/OLAAF-0.8.7-mac.dmg";
   if (error) *error = "no connection to GitHub";
   return d ? atoi(d) : 0;
 }
