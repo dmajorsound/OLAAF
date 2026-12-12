@@ -2,6 +2,8 @@
 # Writes src/ext/fonts_data.cpp from OLAAF's UI fonts in third_party/olaaf-fonts (built from Mulish and
 # Red Hat Mono by tools/make_fonts.py; SIL Open Font License 1.1).
 import os
+
+# Each font becomes a byte array, and kEmbeddedFonts lists them, ending with an empty entry.
 root = os.path.join(os.path.dirname(__file__), '..')
 d = os.path.join(root, 'third_party/olaaf-fonts')
 out = ['// Generated from third_party/olaaf-fonts (Mulish OLAAF, Red Hat Mono OLAAF; SIL Open Font License 1.1).',

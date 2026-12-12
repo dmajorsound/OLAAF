@@ -18,6 +18,7 @@ out_dir = os.path.join(root, 'third_party/olaaf-fonts')
 os.makedirs(out_dir, exist_ok=True)
 
 
+# Gives a font its new family, style and PostScript names, for Windows and Mac name records alike.
 def rename(f, family, style, ps):
     name = f['name']
     for nid in (1, 2, 3, 4, 6, 16, 17, 21, 22):
@@ -28,6 +29,7 @@ def rename(f, family, style, ps):
         name.setName(s, nid, 1, 0, 0)
 
 
+# Files a font as Regular (400) or Bold (700), so every system picks it with a plain "bold".
 def weight(f, bold):
     os2, head = f['OS/2'], f['head']
     os2.usWeightClass = 700 if bold else 400
@@ -36,6 +38,7 @@ def weight(f, bold):
     head.macStyle = (head.macStyle & ~1) | (1 if bold else 0)
 
 
+# Adds the four arrows (U+2190 to U+2193) a font lacks, drawn as strokes as thick as its minus sign.
 def add_arrows(f):
     gs = f.getGlyphSet()
     cmap = f.getBestCmap()
@@ -96,6 +99,7 @@ def add_arrows(f):
         f['post'].glyphOrder = order
 
 
+# The four faces: source file, family, style, PostScript name, filed as bold, and whether it needs the arrows.
 jobs = [
     ('mulish/Mulish-Regular.ttf', 'Mulish OLAAF', 'Regular', 'MulishOLAAF-Regular', False, True),
     ('mulish/Mulish-SemiBold.ttf', 'Mulish OLAAF', 'Bold', 'MulishOLAAF-Bold', True, True),
