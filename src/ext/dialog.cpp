@@ -6222,8 +6222,9 @@ struct DlgTemplate {
 void relayoutStart(State *st);
 void paintStart(State *st, HDC dc);
 #ifdef OLAAF_DIALOG_TEST
-// renders the dialog into any HDC, for checking the layout without REAPER
-// palTrack: >= 0 color popover of that track, <= -2 folder popover of track (-2 - n)
+// Test builds only (tests/render_dialog.cpp): renders the dialog into any HDC, for checking the layout without
+// REAPER. palTrack >= 0 opens the color popover of that track, and palTrack <= -2 the folder popover of track (-2 -
+// palTrack). Environment variables pick other states to render, such as the start window.
 void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, const char *tip) {
   static DialogHost host;
   static Importer *firstImp;
@@ -6318,7 +6319,10 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     st.selTracks = {3, 4};
     if (atoi(getenv("OLAAF_PAIR")) == 2) combineSelected(&st);
   }
-  if (getenv("OLAAF_PANSEL")) { st.laneShow[laneKey(&st, st.imp->session().tracks[0].uid)] = 2; st.selTracks = {0}; }
+  if (getenv("OLAAF_PANSEL")) {
+    st.laneShow[laneKey(&st, st.imp->session().tracks[0].uid)] = 2;
+    st.selTracks = {0};
+  }
   if (getenv("OLAAF_RENAME")) { // the first two tracks renamed
     imp.session().tracks[0].name = "Dialog";
     if (imp.session().tracks.size() > 2) imp.session().tracks[2].name = "Atmo Wind";
@@ -6391,7 +6395,8 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
       }
       std::vector<std::string> nl = reelNumberLabels(names2);
       if (nl.empty()) nl = reelShortLabels(names2);
-      for (size_t k = 0; k < nl.size(); k++) st.reelAskNames += (k == 0 ? "" : k + 1 == nl.size() ? " and " : ", ") + nl[k];
+      for (size_t k = 0; k < nl.size(); k++)
+        st.reelAskNames += (k == 0 ? "" : k + 1 == nl.size() ? " and " : ", ") + nl[k];
       st.reelAskRelated = reelsBelongTogether(ss, &st.reelAskWhy);
       st.reelAsk = true;
     }
@@ -6438,7 +6443,8 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
         }
   if (getenv("OLAAF_UPD")) st.updTag = "v0.8.1";
   if (getenv("OLAAF_TIP")) {
-    st.tip = "Where the AAF lands in REAPER. In the AAF it starts at 00:00:00:00. Click and type HH:MM:SS:FF or just the digits; Return applies, Esc cancels.";
+    st.tip =
+        "Where the AAF lands in REAPER. In the AAF it starts at 00:00:00:00. Click and type HH:MM:SS:FF or just the digits; Return applies, Esc cancels.";
     st.tipVisible = true;
     st.mouseLX = 640;
     st.mouseLY = 40;
@@ -6450,13 +6456,17 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     relayout(&st);
     zoomToSelection(&st);
   }
-  if (getenv("OLAAF_FPS")) host.projectFps = [](bool *d) { *d = false; return 24.0; };
+  if (getenv("OLAAF_FPS"))
+    host.projectFps = [](bool *d) {
+      *d = false;
+      return 24.0;
+    };
   if (getenv("OLAAF_SR")) host.projectSrate = []() { return 44100.0; };
   if (getenv("OLAAF_HOVER")) st.hoverRow = atoi(getenv("OLAAF_HOVER"));
   if (getenv("OLAAF_DEST")) { // the "put on" popover with a made-up project
     host.projectTracks = []() {
-      return std::vector<std::pair<std::string, std::string>>{{"{1}", "DX Boom"}, {"{2}", "DX Lav"}, {"{3}", "MIX"},
-                                                             {"{4}", "Music"}, {"{5}", "Atmo"}};
+      return std::vector<std::pair<std::string, std::string>>{
+          {"{1}", "DX Boom"}, {"{2}", "DX Lav"}, {"{3}", "MIX"}, {"{4}", "Music"}, {"{5}", "Atmo"}};
     };
     st.projTracks = host.projectTracks();
     imp.session().tracks[2].target = "{3}";
@@ -6501,8 +6511,8 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
 }
 #endif
 
-// REAPER hands every key press to registered extensions first (otherwise its own shortcuts,
-// like M, take them): returns 1 when the dialog used the key, -1 to let the dialog have it, 0 if not ours
+// REAPER hands every key press to registered extensions first; otherwise its own shortcuts, like M, would take them.
+// Returns 1 when the dialog used the key, -1 to let the window have it, and 0 when it is not ours.
 int dialogTranslateKey(MSG *msg) {
   if (g_startHwnd && msg && (msg->hwnd == g_startHwnd || IsChild(g_startHwnd, msg->hwnd)))
     return -1; // the start window takes its keys itself (Return, Esc), not REAPER
@@ -6549,8 +6559,10 @@ int dialogTranslateKey(MSG *msg) {
     return 1;
   }
   if (msg->message == WM_KEYDOWN && msg->wParam == VK_ESCAPE) {
-    if (st->helpOpen || st->optsOpen || st->missingOpen || st->rulesOpen || st->themeMenu || st->folderTrack >= 0 || st->destTrack >= 0 || st->palTrack >= 0 || !st->palFolder.empty()) {
-      st->optsOpen = st->helpOpen = st->missingOpen = st->rulesOpen = st->themeMenu = false; // Esc closes an open panel first
+    if (st->helpOpen || st->optsOpen || st->missingOpen || st->rulesOpen || st->themeMenu || st->folderTrack >= 0 ||
+        st->destTrack >= 0 || st->palTrack >= 0 || !st->palFolder.empty()) {
+      st->optsOpen = st->helpOpen = st->missingOpen = st->rulesOpen = st->themeMenu =
+          false; // Esc closes an open panel first
       st->folderTrack = st->destTrack = st->palTrack = -1;
       st->palFolder.clear();
       InvalidateRect(st->hwnd, NULL, FALSE);
@@ -6559,19 +6571,22 @@ int dialogTranslateKey(MSG *msg) {
     SendMessage(st->hwnd, WM_COMMAND, IDCANCEL, 0);
     return 1;
   }
-  // Alt / Option + V or P arrive as system keys on Windows
+
+  // Alt / Option + V or P arrive as system keys on Windows.
   bool altVP = msg->message == WM_SYSKEYDOWN && (msg->wParam == 'V' || msg->wParam == 'P');
   if ((msg->message == WM_KEYDOWN || altVP) && handleKey(st, (int)msg->wParam)) return 1;
   if (msg->message == WM_KEYDOWN || msg->message == WM_CHAR || msg->message == WM_KEYUP) return -1;
   return 0;
 }
 
-// ------------------------------------------------------------------ the start window
-// Shown when OLAAF opens: what it does, in three steps, which file type, the AAFs opened before,
-// and one button to choose the file.
+// ---------------------------------------------------------------- The start window
+//
+// Shown when OLAAF opens: what it does in three steps, which file type, the AAFs opened before and one button to
+// choose the file. It uses the same State and drawing helpers as the import dialog, at its own layout size (SW x SH).
 
 const double SW = 760, SH = 540;
 
+// Works out the start window's zoom and centered origin for its size, and makes new fonts when the scale changed.
 void relayoutStart(State *st) {
   RECT cr;
   GetClientRect(st->hwnd, &cr);
@@ -6586,6 +6601,7 @@ void relayoutStart(State *st) {
   }
 }
 
+// Paints the start window: the brand, the three steps, the recent AAFs, the button and the footer.
 void paintStart(State *st, HDC dc) {
   Gfx g{dc, st->scale, st->ox, st->oy};
   st->hits.clear();
@@ -6597,7 +6613,8 @@ void paintStart(State *st, HDC dc) {
     DeleteObject(br);
   }
   const double L = 32, R = SW - 32, colR = 484;
-  // top: the OLAAF mark, and dmajorsound on the right
+
+  // Top: the OLAAF mark, and dmajorsound on the right.
   g.fill(0, kTopH - 1, SW, kTopH, kLine);
   { // a click on the OLAAF logo: System / Dark / Light, as in the import window
     double mid = kTopH / 2, wordR = brandRight(st, g);
@@ -6607,7 +6624,7 @@ void paintStart(State *st, HDC dc) {
   paintBrand(st, g, kTopH / 2);
   drawDmajorLogo(g.dc, g.X(R), g.Y(kTopH / 2), g.S(16), kMute, kMute, st->fSmall);
 
-  // the headline, with a paper plane coming in to land
+  // The headline, with a paper plane coming in to land.
   g.text(st->fHero, kInk, "Prepare for landing", L, 86, R, 124, DT_LEFT);
   double px = L + g.width(st->fHero, "Prepare for landing") + 16;
   g.polyAA({{px + 40, 120}, {px, 98}, {px + 18, 99}}, kBlue);
@@ -6615,14 +6632,19 @@ void paintStart(State *st, HDC dc) {
   g.fill(px - 2, 123, px + 54, 125, kLine); // the runway
   bool cut = false;
   double y = 130;
-  for (auto &ln : fitLines(g, st->fBody, "Bring an edit from the picture department into REAPER: its tracks, clips, fades and levels, "
-                                         "at the right timecode.", R - L, 2, &cut)) {
+  for (auto &ln :
+       fitLines(g, st->fBody,
+                "Bring an edit from the picture department into REAPER: its tracks, clips, fades and levels, "
+                "at the right timecode.",
+                R - L, 2, &cut)) {
     g.text(st->fBody, kMute, ln, L, y, R, y + 19, DT_LEFT);
     y += 19;
   }
 
-  // three steps
-  struct Step { const char *title, *text; };
+  // Three steps
+  struct Step {
+    const char *title, *text;
+  };
   static const Step steps[3] = {
       {"Choose the file", "The AAF the editor sent you. Several reels? Choose them all at once."},
       {"Look it over", "Tracks, timecode and missing audio. Nothing changes until you import."},
@@ -6640,9 +6662,12 @@ void paintStart(State *st, HDC dc) {
     y += 62;
   }
 
-  // the file type
+  // The file type
   g.text(st->fSmall, kMute, "What did you get?", L, 382, colR - 32, 400, DT_LEFT);
-  struct Fmt { const char *name, *from; bool ready; };
+  struct Fmt {
+    const char *name, *from;
+    bool ready;
+  };
   static const Fmt fmts[2] = {{"AAF", "from Avid, Premiere, Resolve, Pro Tools, Nuendo, Logic", true},
                               {"DAWproject", "from Cubase, Bitwig, Studio One \xc2\xb7 coming soon", false}};
   for (int i = 0; i < 2; i++) {
@@ -6653,8 +6678,7 @@ void paintStart(State *st, HDC dc) {
     if (on) {
       g.rfill(cx - 8, cy - 8, cx + 8, cy + 8, 8, kBlue);
       g.rfill(cx - 3, cy - 3, cx + 3, cy + 3, 3, kWhiteFixed);
-    } else
-      g.rbox(cx - 8, cy - 8, cx + 8, cy + 8, 8, kLine, kPanel);
+    } else g.rbox(cx - 8, cy - 8, cx + 8, cy + 8, 8, kLine, kPanel);
     double nx = L + 26, nw = g.width(st->fBold, fmts[i].name);
     g.text(st->fBold, fmts[i].ready ? kInk : kMute, fmts[i].name, nx, ry, nx + nw + 4, ry + 32, DT_LEFT);
     std::vector<std::string> fl = fitLines(g, st->fSmall, fmts[i].from, colR - 32 - (nx + nw + 10), 1, &cut);
@@ -6664,7 +6688,7 @@ void paintStart(State *st, HDC dc) {
                          : "DAWproject files can't be opened yet. Ask for an AAF in the meantime.");
   }
 
-  // the AAFs opened before
+  // The AAFs opened before.
   g.fill(colR - 8, 190, colR - 7, 470, kLine);
   g.text(st->fSmall, kMute, "Opened before", colR + 12, 186, R, 204, DT_LEFT);
   const StartData *sd = st->start;
@@ -6684,14 +6708,17 @@ void paintStart(State *st, HDC dc) {
       if (hov && there) g.rfill(colR + 4, ry, R + 4, ry + 40, 8, kBlueSoft);
       std::vector<std::string> nl = fitLines(g, st->fBody, baseName(path), R - colR - 16, 1, &cut);
       g.text(st->fBody, there ? kInk : kMute, nl.empty() ? "" : nl[0], colR + 12, ry + 3, R, ry + 22, DT_LEFT);
-      std::string where = there ? shortPath(dirName(path), 60) : std::string("Not found: ") + shortPath(dirName(path), 48);
+      std::string where =
+          there ? shortPath(dirName(path), 60) : std::string("Not found: ") + shortPath(dirName(path), 48);
       std::vector<std::string> wl = fitLines(g, st->fTiny, where, R - colR - 16, 1, &cut);
       g.text(st->fTiny, there ? kMute : kRed, wl.empty() ? "" : wl[0], colR + 12, ry + 22, R, ry + 38, DT_LEFT);
       if (there) addHit(st, colR + 4, ry, R + 4, ry + 40, H_START_RECENT, (int)i, "Open this AAF again.");
-      else addHit(st, colR + 4, ry, R + 4, ry + 40, H_NONE, (int)i, "This AAF isn't where it was. Choose it with the button below.");
+      else
+        addHit(st, colR + 4, ry, R + 4, ry + 40, H_NONE, (int)i,
+               "This AAF isn't where it was. Choose it with the button below.");
     }
 
-  // bottom: a hint, Cancel and the one main button
+  // Bottom: a hint, Cancel and the one main button.
   g.fill(0, SH - 60, SW, SH - 59, kLine);
   double bt = SH - 46, bb = SH - 14;
   const char *pl = "Choose AAF\xe2\x80\xa6";
@@ -6715,6 +6742,7 @@ void paintStart(State *st, HDC dc) {
   if (st->themeMenu) paintThemeMenu(st, g); // over everything
 }
 
+// Shows the file chooser; when AAFs were picked, the start window closes with them.
 static void startPick(State *st) {
   if (!st->start || !st->start->pick) return;
   std::vector<std::string> files = st->start->pick(st->hwnd);
@@ -6723,6 +6751,7 @@ static void startPick(State *st) {
   EndDialog(st->hwnd, 1);
 }
 
+// The start window's procedure: setup, painting, hover, clicks, keys (Return picks, Esc closes) and timers.
 INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   State *st = (State *)OL_GETUSER(hwnd);
   if (!st && msg != WM_INITDIALOG) return 0;
@@ -6734,7 +6763,8 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #ifdef _WIN32
     st->base = st->scale = windowDpi(hwnd) / 96.0;
     RECT want = {0, 0, (LONG)std::lround(SW * st->base), (LONG)std::lround(SH * st->base)};
-    AdjustWindowRectEx(&want, (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtr(hwnd, GWL_EXSTYLE));
+    AdjustWindowRectEx(&want, (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE), FALSE,
+                       (DWORD)GetWindowLongPtr(hwnd, GWL_EXSTYLE));
     int w = want.right - want.left, h = want.bottom - want.top;
     RECT pr;
     HWND par = GetParent(hwnd);
@@ -6847,9 +6877,7 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
 #ifdef _WIN32
-  case WM_GETDLGCODE:
-    SetWindowLongPtr(hwnd, DWLP_MSGRESULT, DLGC_WANTALLKEYS);
-    return TRUE;
+  case WM_GETDLGCODE: SetWindowLongPtr(hwnd, DWLP_MSGRESULT, DLGC_WANTALLKEYS); return TRUE;
 #endif
   case WM_KEYDOWN:
     if (wp == VK_RETURN) {
@@ -6860,8 +6888,7 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (st->themeMenu) { // Esc closes the look menu first
         st->themeMenu = false;
         InvalidateRect(hwnd, NULL, FALSE);
-      } else
-        EndDialog(hwnd, 0);
+      } else EndDialog(hwnd, 0);
       return 1;
     }
     return 0;
@@ -6869,9 +6896,7 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (LOWORD(wp) == IDOK) startPick(st);
     else if (LOWORD(wp) == IDCANCEL) EndDialog(hwnd, 0);
     return 0;
-  case WM_CLOSE:
-    EndDialog(hwnd, 0);
-    return 0;
+  case WM_CLOSE: EndDialog(hwnd, 0); return 0;
   case WM_DESTROY:
     KillTimer(hwnd, kUpdTimer);
     KillTimer(hwnd, kBlinkTimer);
@@ -6882,6 +6907,7 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   return 0;
 }
 
+// Shows the start window and waits until it is closed (see dialog.h).
 std::vector<std::string> showStartWindow(HWND parent, const std::vector<std::string> &recent,
                                          std::function<std::vector<std::string>(HWND parent)> pick,
                                          std::function<void(const char *key)> saveTheme) {
@@ -6905,8 +6931,10 @@ std::vector<std::string> showStartWindow(HWND parent, const std::vector<std::str
   return sd.result;
 }
 
+// Returns the open import window, or nullptr.
 HWND openDialogHwnd() { return g_open ? g_open->hwnd : nullptr; }
 
+// Opens the import dialog without blocking REAPER (see dialog.h). The State lives until the window is destroyed.
 HWND openImportDialog(HWND parent, Importer &imp, ImportOptions &opt, const DialogHost &host,
                       std::function<void(bool accepted)> onClose) {
   if (g_open) { // one at a time
@@ -6941,6 +6969,7 @@ HWND openImportDialog(HWND parent, Importer &imp, ImportOptions &opt, const Dial
   return h;
 }
 
+// Shows the import dialog and waits until it is closed (see dialog.h).
 bool showImportDialog(HWND parent, Importer &imp, ImportOptions &opt, const DialogHost &host) {
   State st;
   st.imp = &imp;
