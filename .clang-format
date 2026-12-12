@@ -1,0 +1,17 @@
+BasedOnStyle: LLVM
+IndentWidth: 2
+ColumnLimit: 120
+SortIncludes: Never
+BreakStringLiterals: false
+ReflowComments: false
+PointerAlignment: Right
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Always
+AllowShortFunctionsOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: true
+AllowShortLambdasOnASingleLine: All
+StatementMacros: [SWELL_DEFINE_DIALOG_RESOURCE_BEGIN, SWELL_DEFINE_DIALOG_RESOURCE_END]
+NamespaceIndentation: None
+FixNamespaceComments: false

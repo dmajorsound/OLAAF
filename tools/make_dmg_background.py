@@ -13,6 +13,7 @@ tiffutil -cathidpicheck into .background/background.tiff. The icons sit at (150,
 import os, sys
 from PIL import Image, ImageDraw, ImageFont
 
+# The texts in the window: name, subtitle, the three install steps and the footer.
 NAME = "OLAAF"
 SUBTITLE = "AAF Import for Reaper"
 STEPS = [
@@ -23,6 +24,7 @@ STEPS = [
 ]
 FOOTER = "Quit REAPER first. The installer is not signed by Apple, so macOS blocks it the first time \u2013 step 2 lets it through."
 
+# The colors (RGB).
 INK, GRAY, RULE, BLUE, WHITE = (30, 30, 30), (90, 90, 90), (226, 226, 226), (76, 147, 220), (255, 255, 255)
 
 
@@ -32,11 +34,14 @@ def icon(img, x, y, size, art):
     img.paste(ic, (x, y), ic)
 
 
+# A blue circle with a white digit, centered on cx, cy.
 def badge(d, cx, cy, dia, digit, font):
     d.ellipse([cx - dia / 2, cy - dia / 2, cx + dia / 2, cy + dia / 2], fill=BLUE)
     d.text((cx, cy), digit, font=font, fill=WHITE, anchor="mm")
 
 
+# Draws the background at scale k (1 or 2 for Retina): the head with icon, name and logo, the step numbers over
+# the icons, the three steps and the footer.
 def draw(fonts, k, logo=None, art=None):
     W, H = 640 * k, 420 * k
     img = Image.new("RGB", (W, H), WHITE)
@@ -76,6 +81,7 @@ def draw(fonts, k, logo=None, art=None):
     return img
 
 
+# Reads the arguments and writes both sizes.
 if __name__ == "__main__":
     fonts, out = sys.argv[1], sys.argv[2]
     here = os.path.dirname(os.path.abspath(__file__))

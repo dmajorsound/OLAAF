@@ -1,7 +1,11 @@
-// olAAF - AAF import for REAPER
+// OLAAF - AAF import for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
+//
+// The progress window (see progress.h). The work runs on its own thread while the window animates on REAPER's thread;
+// the two share only the fraction, the current step's text and the cancel flag, guarded by a mutex. The window is
+// drawn by hand like the import dialog, so it looks the same on macOS and Windows.
 
-// C++ headers before SWELL / windows.h (they define min and max)
+// C++ headers before SWELL / windows.h (they define min and max).
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -19,22 +23,28 @@
 #include "logo.h"
 #include "fonts.h"
 
+// macOS and Linux: SWELL builds the (empty) dialog from this resource; everything in it is drawn by hand.
 #ifndef _WIN32
 #include "../../third_party/reaper-sdk/WDL/swell/swell-dlggen.h"
 #ifndef SWELL_DLG_WS_DEFAULT_SCALING
 #define SWELL_DLG_WS_DEFAULT_SCALING 0
 #endif
 #define IDD_OLAAF_PROGRESS 4711
+// SWELL's resource macros are not C++ statements, so clang-format leaves this block as it is.
+// clang-format off
 SWELL_DEFINE_DIALOG_RESOURCE_BEGIN(IDD_OLAAF_PROGRESS, SWELL_DLG_WS_FLIPPED | SWELL_DLG_WS_NOAUTOSIZE | SWELL_DLG_WS_OPAQUE,
                                    "OLAAF", 560, 340, 1.0)
 BEGIN
 END
 SWELL_DEFINE_DIALOG_RESOURCE_END(IDD_OLAAF_PROGRESS)
+// clang-format on
 #endif
 
+// windows.h and SWELL define min and max as macros, which would break std::min / std::max.
 #undef min
 #undef max
 
+// The window keeps a pointer to its state in its user data: pointer sized on Windows, a LONG in SWELL.
 #ifdef _WIN32
 #define OL_GETUSER(h) GetWindowLongPtr(h, GWLP_USERDATA)
 #define OL_SETUSER(h, v) SetWindowLongPtr(h, GWLP_USERDATA, (LONG_PTR)(v))
@@ -45,12 +55,15 @@ SWELL_DEFINE_DIALOG_RESOURCE_END(IDD_OLAAF_PROGRESS)
 
 namespace olaaf {
 
+// The extension's module handle, needed to create the dialog.
 static void *g_hInst = nullptr;
+
+// Stores the module handle; called once when the extension loads.
 void progressSetInstance(void *h) { g_hInst = h; }
 
 namespace {
 
-// look of the other dmajorsound plugins (light mode)
+// The colors come from the shared theme (theme.h), like in the other dmajorsound tools; the meter colors are fixed.
 #define kFace (theme().face)
 #define kPanel (theme().panel)
 #define kLine (theme().line)
@@ -62,6 +75,7 @@ const COLORREF kGreen = RGB(0x1D, 0x9E, 0x75);
 const COLORREF kAmber = RGB(0xE8, 0xA0, 0x20);
 const COLORREF kRed = RGB(0xe2, 0x3b, 0x2e);
 
+// What the worker thread and the window share. The mutex guards fraction, detail, done and result; cancel is atomic.
 struct Shared {
   std::mutex m;
   std::condition_variable cv;
@@ -72,6 +86,7 @@ struct Shared {
   std::atomic<bool> cancel{false};
 };
 
+// The window's own state: start time for the animation, where the Cancel button is, the screen scale and the fonts.
 struct Ui {
   Shared *sh = nullptr;
   std::chrono::steady_clock::time_point t0;
@@ -80,7 +95,7 @@ struct Ui {
   HFONT fTitle = nullptr, fTag = nullptr, fLine = nullptr, fSmall = nullptr, fBtn = nullptr, fLogo = nullptr;
 };
 
-// fun lines, picked by what the worker is doing right now
+// Returns one of the fun lines for what the worker is doing right now, changing every 2.2 seconds.
 const char *funLine(const std::string &detail, double t) {
   static const char *reading[] = {"Reading the AAF...", "Lining up the timecode...", "Finding every clip..."};
   static const char *extract[] = {"Unpacking the embedded audio...", "Freeing the audio from the AAF..."};
@@ -91,20 +106,33 @@ const char *funLine(const std::string &detail, double t) {
   const char **set = reading;
   int n = 3;
   auto starts = [&](const char *p) { return detail.compare(0, strlen(p), p) == 0; };
-  if (starts("Extracting")) { set = extract; n = 2; }
-  else if (starts("Converting")) { set = convert; n = 2; }
-  else if (starts("Copying") || starts("Linking")) { set = copy; n = 2; }
-  else if (starts("Combining")) { set = combine; n = 2; }
-  else if (starts("Done") || starts("Building")) { set = finish; n = 2; }
+  if (starts("Extracting")) {
+    set = extract;
+    n = 2;
+  } else if (starts("Converting")) {
+    set = convert;
+    n = 2;
+  } else if (starts("Copying") || starts("Linking")) {
+    set = copy;
+    n = 2;
+  } else if (starts("Combining")) {
+    set = combine;
+    n = 2;
+  } else if (starts("Done") || starts("Building")) {
+    set = finish;
+    n = 2;
+  }
   return set[(int)(t / 2.2) % n];
 }
 
+// Creates the UI font (Mulish, embedded) at a pixel size, scaled for the screen.
 HFONT makeFont(double px, bool bold, double scale) {
   const char *face = uiFontFace(false); // Mulish, embedded
   return CreateFont(-(int)std::lround(px * scale), 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, face);
 }
 
+// Fills a rectangle with one color.
 void fill(HDC dc, int l, int t, int r, int b, COLORREF c) {
   RECT rc = {l, t, r, b};
   HBRUSH br = CreateSolidBrush(c);
@@ -112,11 +140,13 @@ void fill(HDC dc, int l, int t, int r, int b, COLORREF c) {
   DeleteObject(br);
 }
 
+// Draws a rectangle with a 1 px border.
 void frame(HDC dc, int l, int t, int r, int b, COLORREF line, COLORREF inside) {
   fill(dc, l, t, r, b, line);
   fill(dc, l + 1, t + 1, r - 1, b - 1, inside);
 }
 
+// Draws one line of text in a box, vertically centered, cut with "..." when it is too long.
 void text(HDC dc, HFONT f, COLORREF c, const std::string &s, int l, int t, int r, int b, int align) {
   HGDIOBJ old = SelectObject(dc, f);
   SetTextColor(dc, c);
@@ -126,6 +156,8 @@ void text(HDC dc, HFONT f, COLORREF c, const std::string &s, int l, int t, int r
   SelectObject(dc, old);
 }
 
+// Draws the whole window: the header with name and signature, the panel with the bouncing meter bars, the fun line,
+// the progress bar with its percentage, the current step, the Cancel button and the footer.
 void paint(HWND hwnd, HDC dc, Ui *ui) {
   double s = ui->scale;
   auto S = [s](double v) { return (int)std::lround(v * s); };
@@ -143,7 +175,7 @@ void paint(HWND hwnd, HDC dc, Ui *ui) {
 
   fill(dc, 0, 0, cr.right, cr.bottom, kFace);
 
-  // header: logo and name
+  // Header: logo and name.
   fill(dc, S(16), S(18), S(42), S(44), kBlue);
   fill(dc, S(22), S(24), S(31), S(27), kWhite);
   fill(dc, S(26), S(29), S(37), S(32), kWhite);
@@ -161,11 +193,11 @@ void paint(HWND hwnd, HDC dc, Ui *ui) {
   text(dc, ui->fTag, kMute, "Do you wanna build a Reaper Session?", S(52), S(33), S(400), S(46), DT_LEFT);
   drawDmajorLogo(dc, cr.right - S(16), S(31), S(26), kInk, kMute, ui->fTag);
 
-  // panel
+  // The panel.
   int pl = S(16), pt = S(58), pr = cr.right - S(16), pb = S(250);
   frame(dc, pl, pt, pr, pb, kLine, kPanel);
 
-  // meter bars, same motion as the combfilter loader (1 s ease-in-out, staggered)
+  // Meter bars, the same motion as the loader of the other dmajorsound tools (1 s ease-in-out, staggered).
   static const double delays[7] = {0, -0.85, -0.55, -0.3, -0.7, -0.15, -0.45};
   int barW = S(8), gap = S(5), barH = S(54);
   int total = 7 * barW + 6 * gap;
@@ -183,12 +215,12 @@ void paint(HWND hwnd, HDC dc, Ui *ui) {
     fill(dc, l, top, r, a, kRed);
   }
 
-  // line in capitals
+  // The fun line, in capitals.
   std::string line = funLine(detail, t);
   for (auto &c : line) c = (char)toupper((unsigned char)c);
   text(dc, ui->fLine, kMute, line, pl + S(16), S(154), pr - S(16), S(172), DT_CENTER);
 
-  // progress bar
+  // The progress bar.
   int gl = pl + S(24), gr = pr - S(24) - S(48), gt = S(184), gb = S(193);
   frame(dc, gl, gt, gr, gb, kLine, kFace);
   int fillR = gl + 1 + (int)std::lround((gr - gl - 2) * std::max(0.0, std::min(1.0, fraction)));
@@ -197,22 +229,23 @@ void paint(HWND hwnd, HDC dc, Ui *ui) {
   snprintf(pct, sizeof(pct), "%d%%", (int)std::floor(fraction * 100.0 + 0.5));
   text(dc, ui->fSmall, kInk, pct, gr + S(6), gt - S(4), pr - S(24), gb + S(4), DT_RIGHT);
 
-  // what is really happening
+  // What is really happening.
   text(dc, ui->fSmall, kMute, detail, pl + S(16), S(204), pr - S(16), S(222), DT_CENTER);
 
-  // Cancel
+  // Cancel.
   ui->cancelRc = {pr - S(84), S(260), pr, S(290)};
   bool cancelling = ui->sh->cancel.load();
   frame(dc, ui->cancelRc.left, ui->cancelRc.top, ui->cancelRc.right, ui->cancelRc.bottom, kLine, kPanel);
   text(dc, ui->fBtn, kInk, cancelling ? "Stopping..." : "Cancel", ui->cancelRc.left, ui->cancelRc.top,
        ui->cancelRc.right, ui->cancelRc.bottom, DT_CENTER);
 
-  // footer
+  // Footer.
   fill(dc, pl, S(302), pr, S(303), kLine);
   text(dc, ui->fTag, kMute, "V " OLAAF_VERSION_STRING " developed with AI assistance", pl, S(306), pr, S(324), DT_LEFT);
-
 }
 
+// The window's message handler: sets up size and fonts, repaints 25 times a second until the work is done, and turns
+// a click on Cancel, Esc or closing the window into a cancel request.
 INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   Ui *ui = (Ui *)OL_GETUSER(hwnd);
   switch (msg) {
@@ -223,16 +256,16 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     HDC dc = GetDC(hwnd);
     ui->scale = GetDeviceCaps(dc, LOGPIXELSX) / 96.0;
     ReleaseDC(hwnd, dc);
-    // size the client area to 560 x 340 (scaled), centred on the parent
+    // Size the client area to 560 x 340 (scaled), centered on the parent.
     RECT want = {0, 0, (LONG)std::lround(560 * ui->scale), (LONG)std::lround(340 * ui->scale)};
-    AdjustWindowRectEx(&want, (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtr(hwnd, GWL_EXSTYLE));
+    AdjustWindowRectEx(&want, (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE), FALSE,
+                       (DWORD)GetWindowLongPtr(hwnd, GWL_EXSTYLE));
     int w = want.right - want.left, h = want.bottom - want.top;
     RECT pr;
     HWND par = GetParent(hwnd);
     if (par && GetWindowRect(par, &pr))
       SetWindowPos(hwnd, NULL, (pr.left + pr.right - w) / 2, (pr.top + pr.bottom - h) / 2, w, h, SWP_NOZORDER);
-    else
-      SetWindowPos(hwnd, NULL, 0, 0, w, h, SWP_NOZORDER | SWP_NOMOVE);
+    else SetWindowPos(hwnd, NULL, 0, 0, w, h, SWP_NOZORDER | SWP_NOMOVE);
 #else
     ui->scale = 1.0;
 #endif
@@ -260,13 +293,12 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     InvalidateRect(hwnd, NULL, FALSE);
     return 0;
   }
-  case WM_ERASEBKGND:
-    return 1;
+  case WM_ERASEBKGND: return 1;
   case WM_PAINT: {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(hwnd, &ps);
 #ifdef _WIN32
-    // draw off-screen first, so the animation does not flicker
+    // Draw off-screen first, so the animation does not flicker.
     RECT cr;
     GetClientRect(hwnd, &cr);
     HDC mem = CreateCompatibleDC(dc);
@@ -289,15 +321,19 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_COMMAND:
-    if (LOWORD(wp) == IDCANCEL) ui->sh->cancel = true; // Esc
+    if (LOWORD(wp) == IDCANCEL) ui->sh->cancel = true; // Esc.
     return 0;
   case WM_CLOSE:
-    ui->sh->cancel = true; // the window closes once the worker has stopped
+    ui->sh->cancel = true; // The window closes once the worker has stopped.
     return 0;
   case WM_DESTROY:
     if (ui) {
-      DeleteObject(ui->fTitle); DeleteObject(ui->fTag); DeleteObject(ui->fLogo); DeleteObject(ui->fLine);
-      DeleteObject(ui->fSmall); DeleteObject(ui->fBtn);
+      DeleteObject(ui->fTitle);
+      DeleteObject(ui->fTag);
+      DeleteObject(ui->fLogo);
+      DeleteObject(ui->fLine);
+      DeleteObject(ui->fSmall);
+      DeleteObject(ui->fBtn);
     }
     return 0;
   }
@@ -305,7 +341,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 #ifdef _WIN32
-// an empty dialog template, built in memory (no .rc file needed)
+// An empty dialog template, built in memory (no .rc file needed).
 struct DlgTemplate {
   DLGTEMPLATE t;
   WORD menu, cls;
@@ -315,6 +351,8 @@ struct DlgTemplate {
 
 } // namespace
 
+// Starts `work` on a worker thread and waits for it. The progress window only opens when the work takes longer than
+// 400 ms; it closes itself when the work is done. Returns what `work` returned.
 bool runWithProgress(HWND parent, const std::function<bool(const Progress &)> &work, bool *cancelled) {
   Shared sh;
   Progress prog = [&sh](double f, const std::string &what) {
@@ -331,7 +369,7 @@ bool runWithProgress(HWND parent, const std::function<bool(const Progress &)> &w
     sh.cv.notify_all();
   });
 
-  // small AAFs finish before the window would even appear
+  // Small AAFs finish before the window would even appear.
   {
     std::unique_lock<std::mutex> lk(sh.m);
     sh.cv.wait_for(lk, std::chrono::milliseconds(400), [&] { return sh.done; });

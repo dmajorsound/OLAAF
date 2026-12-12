@@ -11,11 +11,14 @@
 #include <cstdio>
 #include <thread>
 
+// Not in update.h: only this test sets the installer to fetch.
 namespace olaaf {
 void updateSetAssetForTest(const std::string &url);
 }
 using namespace olaaf;
 
+// Downloads the installer at argv[1] into the folder argv[2], waiting at most three minutes. Returns 0 when a file of
+// installer size (over 500 KB) arrived, 1 when the download failed or is too small, and 2 for missing arguments.
 int main(int argc, char **argv) {
   if (argc < 3) {
     fprintf(stderr, "usage: olaaf_update_test <url> <folder>\n");

@@ -1,5 +1,9 @@
-// olAAF - AAF import for REAPER
+// OLAAF - AAF import for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
+//
+// The import pipeline (see importer.h): loading, sorting tracks into folders, finding linked media, combining .L / .R
+// tracks, the event edits of the dialog, preparing the media files, and writing REAPER track chunks. Sections are
+// marked with "----" lines.
 
 #include <cstdlib>
 #include "importer.h"
@@ -16,7 +20,8 @@
 
 namespace olaaf {
 
-// lower case for matching names, with the German capitals too ("GERÄUSCHE" = "geräusche")
+// Lower-cases a name for matching, including the German capitals Ä, Ö and Ü ("GERÄUSCHE" = "geräusche"), which
+// std::tolower leaves alone in UTF-8.
 static std::string foldCase(const std::string &in) {
   std::string s = lower(in);
   for (size_t i = 0; i + 1 < s.size(); i++)
@@ -27,49 +32,86 @@ static std::string foldCase(const std::string &in) {
   return s;
 }
 
+// Splits a name into lower-case words at every character that is not a letter or digit (UTF-8 letters count as
+// letters).
 static std::vector<std::string> tokens(const std::string &name) {
   std::vector<std::string> out;
   std::string cur;
   for (unsigned char c : foldCase(name)) {
     if (std::isalnum(c) || c >= 0x80) cur += (char)c;
-    else if (!cur.empty()) { out.push_back(cur); cur.clear(); }
+    else if (!cur.empty()) {
+      out.push_back(cur);
+      cur.clear();
+    }
   }
   if (!cur.empty()) out.push_back(cur);
   return out;
 }
 
-// The sort rules: folder name, color and the words that send a track there (first rule wins).
+// ---- Sorting tracks into folders ----
+//
+// The sort rules: folder name, color and the words that send a track there (the first rule that matches wins). The
+// user can edit them in the dialog; they are remembered in REAPER's settings.
 static std::vector<SortRule> g_rules = defaultSortRules();
 
+// Returns the built-in rules for DX, FX, MX and BG with common English and German track words.
 std::vector<SortRule> defaultSortRules() {
   return {
-      {"DX", 0xE8923A, {"dia", "dx", "dlg", "dial", "dialog", "dialogue", "boom", "lav", "anstecker", "fr", "vo", "adr", "voice",
-                         "ot", "o-ton", "oton", "guide", "sprache", "mic", "off", "narration", "narr", "voice over"}},
-      {"FX", 0xF2A6C8, {"sfx", "fx", "effect", "effects", "hardfx", "design", "sd", "foley", "fol", "ger\xc3\xa4usche",
-                        "ger\xc3\xa4usch", "gerausche", "steps", "fs", "spot", "moves", "zs", "prop", "nt", "wildtrack"}},
+      {"DX", 0xE8923A, {"dia",       "dx",      "dlg", "dial", "dialog",    "dialogue", "boom",      "lav",
+                        "anstecker", "fr",      "vo",  "adr",  "voice",     "ot",       "o-ton",     "oton",
+                        "guide",     "sprache", "mic", "off",  "narration", "narr",     "voice over"}},
+      {"FX",
+       0xF2A6C8,
+       {"sfx",
+        "fx",
+        "effect",
+        "effects",
+        "hardfx",
+        "design",
+        "sd",
+        "foley",
+        "fol",
+        "ger\xc3\xa4usche",
+        "ger\xc3\xa4usch",
+        "gerausche",
+        "steps",
+        "fs",
+        "spot",
+        "moves",
+        "zs",
+        "prop",
+        "nt",
+        "wildtrack"}},
       {"MX", 0x7DB4F0, {"mus", "music", "musik", "mx", "score", "song", "source", "temp", "layout"}},
       {"BG", 0x8FD48A, {"atmo", "atmos", "amb", "ambi", "ambience", "bg", "bgs", "roomtone", "rt", "at", "raum"}},
   };
 }
-// Folders saved by older OLAAF versions (DIA, MUS, ATMO and their old colors) become today's DX, FX, MX, BG.
-// A color the user picked stays; only the old default colors are replaced. Returns true when something changed.
+// Turns folders saved by older OLAAF versions (DIA, MUS, ATMO and their old colors) into today's DX, FX, MX, BG. A
+// color the user picked stays; only the old default colors are replaced. Returns true when something changed.
 bool migrateFolder(std::string &name, uint32_t &color) {
   static const std::pair<const char *, const char *> oldNames[] = {{"DIA", "DX"}, {"MUS", "MX"}, {"ATMO", "BG"}};
   static const uint32_t oldColors[] = {0x5580d4, 0xd9822b, 0xc8423b, 0x1f9a8a, 0x4a86e8};
   bool changed = false;
   for (auto &o : oldNames)
-    if (foldCase(name) == foldCase(o.first)) { name = o.second; changed = true; }
+    if (foldCase(name) == foldCase(o.first)) {
+      name = o.second;
+      changed = true;
+    }
   bool oldColor = std::find(std::begin(oldColors), std::end(oldColors), color & 0xffffff) != std::end(oldColors);
   if (oldColor)
     for (auto &d : defaultSortRules())
-      if (d.name == name) { color = d.color; changed = true; }
+      if (d.name == name) {
+        color = d.color;
+        changed = true;
+      }
   return changed;
 }
 
+// Sets the rules (an empty list means the defaults) and returns the rules in use.
 void setSortRules(const std::vector<SortRule> &rules) { g_rules = rules.empty() ? defaultSortRules() : rules; }
 const std::vector<SortRule> &sortRules() { return g_rules; }
 
-// "DX|e8923a|boom,lav,...;FX|d9822b|..." (for REAPER's settings)
+// Writes the rules as one line for REAPER's settings: "DX|e8923a|boom,lav,...;FX|d9822b|...".
 std::string sortRulesToText(const std::vector<SortRule> &rules) {
   std::string out;
   for (auto &r : rules) {
@@ -80,6 +122,8 @@ std::string sortRulesToText(const std::vector<SortRule> &rules) {
   return out;
 }
 
+// Reads rules written by sortRulesToText. Folders of older versions are renamed and get today's words added to their
+// own.
 std::vector<SortRule> sortRulesFromText(const std::string &text) {
   std::vector<SortRule> out;
   size_t a = 0;
@@ -105,7 +149,8 @@ std::vector<SortRule> sortRulesFromText(const std::string &text) {
   return out;
 }
 
-// "boom, lav,  dia" -> {"boom", "lav", "dia"} (lower case, no empty ones)
+// Splits typed words at commas or semicolons: "boom, lav,  dia" -> {"boom", "lav", "dia"} (lower case, no empty
+// ones).
 std::vector<std::string> splitWords(const std::string &text) {
   std::vector<std::string> out;
   std::string cur;
@@ -115,25 +160,27 @@ std::vector<std::string> splitWords(const std::string &text) {
       size_t b = cur.find_first_not_of(" \t"), e = cur.find_last_not_of(" \t");
       if (b != std::string::npos) out.push_back(lower(cur.substr(b, e - b + 1)));
       cur.clear();
-    } else
-      cur += c;
+    } else cur += c;
   }
   return out;
 }
 
+// Returns the folder a track belongs in by its name, or "OTHER". Rule words with a separator ("o-ton") match anywhere
+// in the name; other words must be a whole word of the name (a number may follow: "dx1"), and in a second pass words
+// of four letters or more may also start a longer word ("dialogue" in "dialogueedit").
 std::string trackGroup(const std::string &trackName) {
   auto tk = tokens(trackName);
   std::string low = foldCase(trackName); // never case sensitive
-  for (auto &row : g_rules) // words with a separator ("o-ton"): anywhere in the name
+  for (auto &row : g_rules)              // words with a separator ("o-ton"): anywhere in the name
     for (auto &k : row.words)
       if (k.find_first_of(" -_.") != std::string::npos && low.find(foldCase(k)) != std::string::npos) return row.name;
-  // whole words first (so "FX Boom" is not caught by a longer word elsewhere), then word starts
+  // Whole words first (so "FX Boom" is not caught by a longer word elsewhere), then word starts.
   for (int pass = 0; pass < 2; pass++)
     for (auto &row : g_rules)
       for (auto &t : tk)
         for (auto &k : row.words) {
           std::string kl = foldCase(k);
-          // a number right after the word still counts: "dx1", "FX12", "BG_2"
+          // A number right after the word still counts: "dx1", "FX12", "BG_2".
           bool whole = t == kl || (t.size() > kl.size() && t.compare(0, kl.size(), kl) == 0 &&
                                    t.find_first_not_of("0123456789", kl.size()) == std::string::npos);
           if (pass == 0 ? whole : (kl.size() >= 4 && t.compare(0, kl.size(), kl) == 0)) return row.name;
@@ -141,9 +188,11 @@ std::string trackGroup(const std::string &trackName) {
   return "OTHER";
 }
 
+// Declared here, defined with the stereo merge below.
 static bool splitSide(const std::string &name, std::string *base, char *side);
 
-// lower case, letters and digits only: "FX_A", "fx-a", "FX A" -> "fxa"
+// Reduces a name to lower-case letters and digits, so different spellings compare equal: "FX_A", "fx-a", "FX A" ->
+// "fxa".
 static std::string squash(const std::string &in) {
   std::string out;
   for (unsigned char c : foldCase(in))
@@ -151,14 +200,17 @@ static std::string squash(const std::string &in) {
   return out;
 }
 
+// Finds the group name of a numbered track name by removing a side suffix (.L / .R), a note in brackets at the end,
+// the number at the end and a number in front. "FX_A_01" -> key "fxa", shown "FX A". Returns false when nothing is
+// left.
 bool numberedGroup(const std::string &trackName, std::string *key, std::string *shown) {
   std::string n = trackName, b;
   char side;
   if (splitSide(n, &b, &side)) n = b; // "FX A 1.L" -> "FX A 1"
   auto sep = [](unsigned char c) { return !(std::isalnum(c) || c >= 0x80); };
   auto digit = [](unsigned char c) { return c >= '0' && c <= '9'; };
-  // a note in brackets at the end: "Boom 1 (D)", "FX A 2 [M]", "Atmo 3 (Stereo)" -> "Boom 1"
-  // (a number alone in brackets, "FX A (6)", is the number itself)
+  // A note in brackets at the end: "Boom 1 (D)", "FX A 2 [M]", "Atmo 3 (Stereo)" -> "Boom 1". A number alone in
+  // brackets, "FX A (6)", is the number itself.
   for (int pass = 0; pass < 2; pass++) {
     size_t z = n.find_last_not_of(" \t");
     if (z == std::string::npos || (n[z] != ')' && n[z] != ']')) break;
@@ -168,7 +220,7 @@ bool numberedGroup(const std::string &trackName, std::string *key, std::string *
     if (inner.find_first_not_of("0123456789 ") == std::string::npos) break;
     n.erase(o);
   }
-  // the number at the end, with whatever stands around it: "FX_A_01", "FX-A (2)", "FXA3", "FX A #4"
+  // The number at the end, with whatever stands around it: "FX_A_01", "FX-A (2)", "FXA3", "FX A #4".
   size_t e = n.size();
   while (e > 0 && sep((unsigned char)n[e - 1])) e--;
   size_t d = e;
@@ -177,7 +229,7 @@ bool numberedGroup(const std::string &trackName, std::string *key, std::string *
     e = d;
     while (e > 0 && sep((unsigned char)n[e - 1])) e--;
   }
-  // a number in front: "01 FX A", "(2)_FX_A" (only when a word follows: "5.1 Mix" stays)
+  // A number in front: "01 FX A", "(2)_FX_A" (only when a word follows, so "5.1 Mix" stays).
   size_t a = 0;
   while (a < e && sep((unsigned char)n[a])) a++;
   size_t a2 = a;
@@ -187,7 +239,7 @@ bool numberedGroup(const std::string &trackName, std::string *key, std::string *
     while (a3 < e && sep((unsigned char)n[a3])) a3++;
     if (a3 < e && !digit((unsigned char)n[a3])) a = a3;
   }
-  // shown with single spaces between the words
+  // The shown name has single spaces between the words.
   std::string sh;
   bool gap = false;
   for (size_t i = a; i < e; i++) {
@@ -196,7 +248,10 @@ bool numberedGroup(const std::string &trackName, std::string *key, std::string *
       sh += '.'; // "5.1 Mix" stays "5.1"
       continue;
     }
-    if (sep(c)) { gap = true; continue; }
+    if (sep(c)) {
+      gap = true;
+      continue;
+    }
     if (gap && !sh.empty()) sh += ' ';
     gap = false;
     sh += (char)c;
@@ -208,19 +263,23 @@ bool numberedGroup(const std::string &trackName, std::string *key, std::string *
   return true;
 }
 
+// Returns the color of a folder rule, or gray for folders without a rule (OTHER and folders the user added).
 uint32_t groupColor(const std::string &g) {
   for (auto &r : g_rules)
     if (r.name == g) return r.color;
   return 0x6B7480;
 }
 
+// Finds a folder by its key (declared in model.h).
 Folder *Session::folder(const std::string &key) {
   for (auto &f : folders)
     if (f.key == key) return &f;
   return nullptr;
 }
 
-
+// Sorts every track into a folder by its name. With subFolders, numbered groups of at least two tracks get a folder
+// of their own inside their folder, unless the group is the whole folder. When everything would land in one folder,
+// there are no folders at all.
 void Importer::assignDefaultFolders(bool subFolders) {
   std::set<std::string> present;
   for (auto &t : s_.tracks) present.insert(trackGroup(t.name));
@@ -231,8 +290,8 @@ void Importer::assignDefaultFolders(bool subFolders) {
   for (auto &t : s_.tracks) t.group = trackGroup(t.name);
   int subs = 0;
   if (subFolders) {
-    // numbered groups inside each folder: "FX A 1", "FX_A_2", "fx-a3" -> FX > FX A. A group needs two tracks and
-    // must not be the whole folder; names like the folder's own ("FX 1", "FX 2") stay in the folder itself.
+    // Numbered groups inside each folder: "FX A 1", "FX_A_2", "fx-a3" -> FX > FX A. A group needs two tracks and must
+    // not be the whole folder; names like the folder's own ("FX 1", "FX 2") stay in the folder itself.
     std::vector<Folder> all;
     for (auto &f : s_.folders) {
       all.push_back(f);
@@ -264,12 +323,15 @@ void Importer::assignDefaultFolders(bool subFolders) {
     }
     s_.folders = std::move(all);
   }
-  if (present.size() < 2 && subs == 0) { // one folder for everything does not help
+  // One folder for everything does not help.
+  if (present.size() < 2 && subs == 0) {
     s_.folders.clear();
     for (auto &t : s_.tracks) t.group.clear();
   }
 }
 
+// Returns the folder a track goes back to by its name, if that folder still exists: its numbered sub-folder first,
+// then its folder, else "" (outside any folder).
 std::string Importer::groupFor(const Track &t) const {
   auto has = [&](const std::string &key) {
     for (auto &f : s_.folders)
@@ -281,13 +343,16 @@ std::string Importer::groupFor(const Track &t) const {
   return has(top) ? top : std::string();
 }
 
+// Removes all folders and puts the tracks back in the AAF's order.
 void Importer::clearFolders() {
   s_.folders.clear();
   for (auto &t : s_.tracks) t.group.clear();
-  // back in the AAF's order (uids count up in it; tracks made here come last)
+  // Back in the AAF's order (uids count up in it; tracks made here come last).
   std::stable_sort(s_.tracks.begin(), s_.tracks.end(), [](const Track &a, const Track &b) { return a.uid < b.uid; });
 }
 
+// Adds a folder the user named, with the next free key (F1, F2 ...) and a color from a small palette. Returns its
+// key.
 std::string Importer::addFolder(const std::string &name) {
   static const uint32_t pal[] = {0x5580d4, 0x1F9A8A, 0x4E8F3A, 0xB8962E, 0xD9822B, 0xC8423B, 0xB0457E, 0x7A5AC8};
   int n = 1;
@@ -297,6 +362,7 @@ std::string Importer::addFolder(const std::string &name) {
   return key;
 }
 
+// Removes a folder and its sub-folders. Their tracks go into the folder around them, or outside any folder.
 void Importer::removeFolder(const std::string &key) {
   std::string parent;
   for (auto &f : s_.folders)
@@ -304,12 +370,17 @@ void Importer::removeFolder(const std::string &key) {
   std::set<std::string> gone{key};
   for (auto &f : s_.folders)
     if (f.parent == key) gone.insert(f.key);
-  s_.folders.erase(std::remove_if(s_.folders.begin(), s_.folders.end(), [&](const Folder &f) { return gone.count(f.key) > 0; }),
-                   s_.folders.end());
+  s_.folders.erase(
+      std::remove_if(s_.folders.begin(), s_.folders.end(), [&](const Folder &f) { return gone.count(f.key) > 0; }),
+      s_.folders.end());
   for (auto &t : s_.tracks)
     if (gone.count(t.group)) t.group = parent; // out of a sub-folder: into the folder around it
 }
 
+// ---- Embedded audio ----
+//
+// Returns a folder name for an AAF's unpacked embedded audio: a hash of its path, size and date, so a changed AAF
+// gets a new folder.
 std::string embeddedCacheName(const std::string &aafPath) {
   uint64_t size = 0, h = 1469598103934665603ull;
   int64_t changed = 0;
@@ -319,24 +390,29 @@ std::string embeddedCacheName(const std::string &aafPath) {
   return strprintf("%016llx", (unsigned long long)h);
 }
 
+// Counts the embedded files that have no preview file yet, and their size in bytes (for the question whether to
+// unpack them).
 int Importer::embeddedCount(uint64_t *bytes) const {
   int n = 0;
   uint64_t b = 0;
   for (auto &m : s_.media)
     if (m.kind == MediaKind::Embedded && m.foundPath.empty()) {
       n++;
-      b += (uint64_t)std::max<int64_t>(0, m.length) * (uint64_t)std::max(1, m.channels) * (uint64_t)(std::max(8, m.bits) / 8);
+      b += (uint64_t)std::max<int64_t>(0, m.length) * (uint64_t)std::max(1, m.channels) *
+           (uint64_t)(std::max(8, m.bits) / 8);
     }
   if (bytes) *bytes = b;
   return n;
 }
 
+// Unpacks one embedded file into `dir` for the dialog's waveforms and listening. Returns its path, or "".
 std::string Importer::extractEmbeddedPreview(int media, const std::string &dir) {
   if (!aaf_ || media < 0 || media >= (int)s_.media.size() || !makeDirs(dir)) return "";
   return aaf_->extractEmbedded(s_.media[(size_t)media], dir);
 }
 
-// index.txt: one line per embedded file, "media index <tab> file name"
+// Uses an earlier, complete unpacking: index.txt has one line per embedded file, "media index <tab> file name". Only
+// when every embedded file is listed and still there are the paths taken over.
 bool Importer::loadEmbeddedCache(const std::string &dir) {
   FILE *f = openUtf8(joinPath(dir, "index.txt"), "rb");
   if (!f) return false;
@@ -357,6 +433,7 @@ bool Importer::loadEmbeddedCache(const std::string &dir) {
   return true;
 }
 
+// Writes index.txt for a complete unpacking (nothing when any embedded file is still missing).
 void Importer::saveEmbeddedCache(const std::string &dir) const {
   std::string text;
   for (size_t i = 0; i < s_.media.size(); i++) {
@@ -371,10 +448,15 @@ void Importer::saveEmbeddedCache(const std::string &dir) const {
   }
 }
 
+// ---- Loading ----
+//
+// Returns the default audio subfolder name: the composition's (or the AAF's) name plus "_Audio".
 std::string defaultSubdir(const Session &s) {
   return safeFileName((s.name.empty() ? stemName(s.aafPath) : s.name) + "_Audio");
 }
 
+// Reads an AAF into a fresh session and numbers its clips and tracks. Returns false with a message in `error` when
+// the file can't be read.
 bool Importer::load(const std::string &aafPath, const ImportOptions &opt, std::string *error) {
   s_ = Session();
   unmerged_.clear();
@@ -386,28 +468,34 @@ bool Importer::load(const std::string &aafPath, const ImportOptions &opt, std::s
     t.aafName = t.name;
     for (auto &c : t.clips) c.id = id++;
   }
-  // no sorting on its own: the tracks come in as the AAF has them ("Sort" in the dialog sorts them)
+  // No sorting on its own: the tracks come in as the AAF has them ("Sort" in the dialog sorts them).
   assignUids();
   return true;
 }
 
-// ------------------------------------------------------------------ locate
+// ------------------------------------------------------------------ Locate
 
+// Finds every linked media file and the video on disk. A file is first looked for at the path in the AAF (also
+// without the macOS volume name, or under /Volumes); otherwise by its name in the search folders, the AAF's folder
+// and the folder around it, matching exactly (ignoring case) and then loosely (spaces, "_" and "-" count as equal).
+// Embedded audio is skipped; nothing is written.
 void Importer::locateMedia(const ImportOptions &opt) {
   std::vector<std::pair<std::string, std::string>> index;
-  // where to look, in this order (the first match of a name wins):
-  // the folders the user pointed to, the AAF's folder, then the folder around it (an AAF often sits
-  // in its own subfolder next to "Audio Files" or "Media"), each with all their subfolders
+  // Where to look, in this order (the first match of a name wins): the folders the user pointed to, the AAF's folder,
+  // then the folder around it (an AAF often sits in its own subfolder next to "Audio Files" or "Media"), each with
+  // all their subfolders.
   for (auto &f : opt.searchFolders) indexFolder(f, 12, &index);
   std::string aafDir = dirName(s_.aafPath);
   indexFolder(aafDir, 8, &index);
   std::string parent = dirName(aafDir);
-  auto broad = [](const std::string &d) { // too wide to walk: a disk, /Users, a home folder
+  // True for a folder too wide to walk: a disk, /Users, a home folder or one of its standard folders.
+  auto broad = [](const std::string &d) {
     if (d.empty() || d == "/" || d == "/Volumes" || d == "/Users" || d == "/home") return true;
     if (d.size() <= 3 && d.size() >= 2 && d[1] == ':') return true; // C:\ ...
     const char *home = getenv("HOME");
     if (!home) home = getenv("USERPROFILE");
-    if (home) { // the home folder itself and its big standard folders
+    // The home folder itself and its big standard folders.
+    if (home) {
       std::string h = home;
       for (const char *sub : {"", "/Desktop", "/Documents", "/Downloads", "/Music", "/Movies", "/Pictures", "/Videos"})
         if (d == h + sub || d == h + sub + "/") return true;
@@ -417,8 +505,8 @@ void Importer::locateMedia(const ImportOptions &opt) {
     return depth < 2;
   };
   if (!broad(parent) && parent != aafDir) indexFolder(parent, 6, &index, 150000);
-  // exact (case-insensitive) name, then a loose name where spaces, _ and - count as equal
-  // (files copied through some tools or uploads lose their spaces)
+  // Exact (case-insensitive) name, then a loose name where spaces, _ and - count as equal (files copied through some
+  // tools or uploads lose their spaces).
   auto loose = [](const std::string &n) {
     std::string o;
     for (char c : n) o += (c == ' ' || c == '-' || c == '_') ? '_' : c;
@@ -430,6 +518,7 @@ void Importer::locateMedia(const ImportOptions &opt) {
     byLoose.emplace(loose(e.first), e.second);
   }
 
+  // Finds a file for a URI: at its path (also without the volume name or under /Volumes), then by name.
   auto findFile = [&](const std::string &uri) -> std::string {
     std::string p = uriToPath(uri);
     std::vector<std::string> tries = {p};
@@ -457,8 +546,8 @@ void Importer::locateMedia(const ImportOptions &opt) {
     if (fileExists(m.foundPath)) continue;
     m.foundPath.clear();
     std::string p = uriToPath(m.originalUri);
-    // macOS editors write the volume name first: "/Macintosh HD/Users/..." -> "/Users/...",
-    // other disks live under /Volumes: "/Media SSD/Project/..." -> "/Volumes/Media SSD/Project/..."
+    // macOS editors write the volume name first: "/Macintosh HD/Users/..." -> "/Users/...". Other disks live under
+    // /Volumes: "/Media SSD/Project/..." -> "/Volumes/Media SSD/Project/...".
     std::vector<std::string> tries = {p};
     if (p.size() > 1 && p[0] == '/') {
       size_t s2 = p.find('/', 1);
@@ -480,16 +569,20 @@ void Importer::locateMedia(const ImportOptions &opt) {
     }
     if (!m.foundPath.empty() && m.kind == MediaKind::Unknown) {
       std::string e = lower(fileExt(m.foundPath));
-      m.kind = e == "mxf" ? MediaKind::Mxf : (e == "aif" || e == "aiff" || e == "aifc") ? MediaKind::Aiff : MediaKind::Wav;
+      m.kind = e == "mxf"                                   ? MediaKind::Mxf
+               : (e == "aif" || e == "aiff" || e == "aifc") ? MediaKind::Aiff
+                                                            : MediaKind::Wav;
     }
   }
 }
 
-// ------------------------------------------------------------------ stereo merge
+// ------------------------------------------------------------------ Stereo merge
 
+// Splits a track name with a side suffix into its base and 'L' or 'R'. Returns false when the name has no side
+// suffix.
 static bool splitSide(const std::string &name, std::string *base, char *side) {
-  // "SFX 1.L", "SFX 1.R", "SFX 1_L", "SFX 1 L", "SFX 1.Left"
-  static const char *suf[][2] = {{".L", "L"}, {".R", "R"}, {"_L", "L"}, {"_R", "R"}, {" L", "L"},
+  // "SFX 1.L", "SFX 1.R", "SFX 1_L", "SFX 1 L", "SFX 1.Left".
+  static const char *suf[][2] = {{".L", "L"}, {".R", "R"},    {"_L", "L"},     {"_R", "R"}, {" L", "L"},
                                  {" R", "R"}, {".Left", "L"}, {".Right", "R"}, {".l", "L"}, {".r", "R"}};
   for (auto &s : suf) {
     size_t n = strlen(s[0]);
@@ -502,6 +595,8 @@ static bool splitSide(const std::string &name, std::string *base, char *side) {
   return false;
 }
 
+// True when two mono tracks have the same events at the same places (within half a sample at 48 kHz): the two halves
+// of a stereo recording.
 static bool sameTimeline(const Track &a, const Track &b) {
   if (a.clips.size() != b.clips.size() || a.clips.empty()) return false;
   const double eps = 0.5 / 48000.0;
@@ -514,8 +609,9 @@ static bool sameTimeline(const Track &a, const Track &b) {
   return true;
 }
 
-// ------------------------------------------------------------------ event edits
+// ------------------------------------------------------------------ Event edits
 
+// Returns an envelope's value at time t, with straight lines between the points and `def` for an empty envelope.
 static double envAt(const std::vector<GainPoint> &env, double t, double def) {
   if (env.empty()) return def;
   if (t <= env.front().time) return env.front().gain;
@@ -529,7 +625,8 @@ static double envAt(const std::vector<GainPoint> &env, double t, double def) {
   return def;
 }
 
-// copy the source envelope over [t0, t1] into dst, keeping dst's own values outside
+// Copies the source envelope over [t0, t1] into dst and keeps dst's own values outside. Points just outside the range
+// keep the change sharp at its edges.
 static void spliceEnv(const std::vector<GainPoint> &src, double srcDef, std::vector<GainPoint> &dst, double dstDef,
                       double t0, double t1) {
   if (src.empty() && dst.empty()) return;
@@ -548,6 +645,7 @@ static void spliceEnv(const std::vector<GainPoint> &src, double srcDef, std::vec
   dst.swap(out);
 }
 
+// Finds a clip by id on any track; `track` gets its track index. Returns nullptr if there is none.
 Clip *Importer::findClip(int id, int *track) {
   for (size_t t = 0; t < s_.tracks.size(); t++)
     for (auto &c : s_.tracks[t].clips)
@@ -558,11 +656,15 @@ Clip *Importer::findClip(int id, int *track) {
   return nullptr;
 }
 
+// Removes events from the import or brings them back.
 void Importer::setExcluded(const std::vector<int> &ids, bool ex) {
   for (int id : ids)
     if (Clip *c = findClip(id)) c->excluded = ex;
 }
 
+// Moves events to another track, keeping the target's events sorted by position. With withAutomation the source
+// track's volume and pan automation under each event goes along. The target grows to the widest event's channel
+// count.
 void Importer::moveClips(const std::vector<int> &ids, int target, bool withAutomation) {
   if (target < 0 || target >= (int)s_.tracks.size()) return;
   for (int id : ids) {
@@ -575,7 +677,7 @@ void Importer::moveClips(const std::vector<int> &ids, int target, bool withAutom
     if (withAutomation) {
       double t0 = moved.pos, t1 = moved.pos + moved.len;
       if (!src.volEnv.empty() || !dst.volEnv.empty()) {
-        // a target without automation still plays at its fader level outside the clip
+        // A target without automation still plays at its fader level outside the clip.
         spliceEnv(src.volEnv, src.volume, dst.volEnv, dst.volume, t0, t1);
       }
       if (!src.panEnv.empty() || !dst.panEnv.empty()) spliceEnv(src.panEnv, src.pan, dst.panEnv, dst.pan, t0, t1);
@@ -588,6 +690,7 @@ void Importer::moveClips(const std::vector<int> &ids, int target, bool withAutom
   }
 }
 
+// Numbers the tracks 1, 2, 3 ... and makes each track the home of its own events.
 void Importer::assignUids() {
   int u = 1;
   for (auto &t : s_.tracks) {
@@ -596,6 +699,8 @@ void Importer::assignUids() {
   }
 }
 
+// Deletes a track added in the dialog. Its events go back to the AAF tracks they came from. Returns false for AAF
+// tracks, which cannot be deleted.
 bool Importer::removeCreatedTrack(int track, bool withAutomation) {
   if (track < 0 || track >= (int)s_.tracks.size() || !s_.tracks[(size_t)track].created) return false;
   std::vector<int> ids;
@@ -606,15 +711,21 @@ bool Importer::removeCreatedTrack(int track, bool withAutomation) {
     int home = -1;
     for (size_t i = 0; i < s_.tracks.size(); i++)
       if (s_.tracks[i].uid == c->home && !s_.tracks[i].created) home = (int)i;
-    if (home < 0) // its AAF track is gone (should not happen): leave it out instead of losing it silently
+    // Its AAF track is gone (should not happen): leave the event out instead of losing it silently.
+    if (home < 0)
       for (size_t i = 0; i < s_.tracks.size(); i++)
-        if (!s_.tracks[i].created) { home = (int)i; c->excluded = true; break; }
+        if (!s_.tracks[i].created) {
+          home = (int)i;
+          c->excluded = true;
+          break;
+        }
     if (home >= 0) moveClips({id}, home, withAutomation);
   }
   s_.tracks.erase(s_.tracks.begin() + track);
   return true;
 }
 
+// Returns the other half of a mono track with a side suffix ("Dia.L" <-> "Dia.R"), or -1 if there is none.
 int Importer::stereoPartner(int track) const {
   if (track < 0 || track >= (int)s_.tracks.size()) return -1;
   const Track &t = s_.tracks[(size_t)track];
@@ -630,6 +741,7 @@ int Importer::stereoPartner(int track) const {
   return -1;
 }
 
+// Combines a .L / .R pair (the button on the track) and names the stereo track after the pair's base name.
 int Importer::combineStereo(int track, std::string *why) {
   int p = stereoPartner(track);
   if (p < 0) {
@@ -644,11 +756,13 @@ int Importer::combineStereo(int track, std::string *why) {
   return r;
 }
 
+// Returns the name two combined tracks share, without side words at its end; when they share too little, "left +
+// right".
 std::string Importer::stereoName(const std::string &left, const std::string &right) {
   size_t n = 0;
   while (n < left.size() && n < right.size() && foldCase(left.substr(n, 1)) == foldCase(right.substr(n, 1))) n++;
   std::string stem = left.substr(0, n);
-  // "Boom 1" / "Boom 2", "OH Left" / "OH Right", "Atmo_L_01": cut what only one side has
+  // "Boom 1" / "Boom 2", "OH Left" / "OH Right", "Atmo_L_01": cut what only one side has.
   while (!stem.empty() && strchr(" ._-()[]", stem.back())) stem.pop_back();
   for (const char *cut : {" L", " R", " Left", " Right", " Lt", " Rt"})
     if (stem.size() > strlen(cut) && foldCase(stem.substr(stem.size() - strlen(cut))) == foldCase(cut)) {
@@ -659,6 +773,10 @@ std::string Importer::stereoName(const std::string &left, const std::string &rig
   return stem.size() >= 2 ? stem : left + " + " + right;
 }
 
+// Combines two mono tracks into one stereo track at the left track's place. Events that line up become stereo events;
+// otherwise every event stays as it is and plays on its side. The pans of the halves are kept for splitting again.
+// Returns the stereo track's index, or -1 with the reason in `why` ("sides" in `why` means the events stayed
+// one-sided).
 int Importer::combineTracks(int left, int right, std::string *why) {
   int n = (int)s_.tracks.size();
   if (left < 0 || right < 0 || left >= n || right >= n || left == right) {
@@ -671,13 +789,14 @@ int Importer::combineTracks(int left, int right, std::string *why) {
       if (why) *why = "\"" + s_.tracks[k].name + "\" isn't mono, so it can't be one side of a stereo track.";
       return -1;
     }
-  // events that line up (an L / R pair) become stereo events; otherwise every event stays as it is and plays
-  // on its side: the left track's events on the left, the right track's on the right
+  // Events that line up (an L / R pair) become stereo events; otherwise every event stays as it is and plays on its
+  // side: the left track's events on the left, the right track's on the right.
   bool aligned = sameTimeline(s_.tracks[i], s_.tracks[j]);
   if (why) *why = aligned ? "" : "sides";
   Track &L = s_.tracks[i];
   Track &R = s_.tracks[j];
-  for (auto &o : s_.tracks) // events that came from R now belong to the stereo track
+  // Events that came from R now belong to the stereo track.
+  for (auto &o : s_.tracks)
     for (auto &c : o.clips)
       if (c.home == R.uid) c.home = L.uid;
   L.mergedFrom = L.name + " + " + R.name;
@@ -706,6 +825,9 @@ int Importer::combineTracks(int left, int right, std::string *why) {
   return (int)(j < i ? i - 1 : i);
 }
 
+// Splits a combined stereo track into its two mono tracks again. Stereo events are divided into a left and a right
+// half (an exchanged event the other way round), one-sided events go back to their side. Returns the index of the L
+// track, or -1 with the reason in `why`.
 int Importer::splitStereo(int track, std::string *why) {
   if (track < 0 || track >= (int)s_.tracks.size()) return -1;
   Track &M = s_.tracks[(size_t)track];
@@ -734,12 +856,14 @@ int Importer::splitStereo(int track, std::string *why) {
   M.mergedFrom.clear();
   std::vector<Clip> keepL;
   for (auto &c : M.clips) {
-    if (c.side == 2 && c.sources.size() == 1) { // its own event on the right side goes back to R
+    // An event of the right side goes back to R.
+    if (c.side == 2 && c.sources.size() == 1) {
       Clip r = c;
       r.side = 0;
       if (r.home == M.uid) r.home = R.uid;
       R.clips.push_back(r);
-    } else if (c.sources.size() == 2) { // left half stays, right half goes to R (exchanged: the other way round)
+    } else if (c.sources.size() == 2) {
+      // The left half stays, the right half goes to R (for an exchanged event the other way round).
       Clip r = c;
       r.id = ++maxId;
       r.home = c.home == M.uid ? R.uid : c.home;
@@ -751,7 +875,8 @@ int Importer::splitStereo(int track, std::string *why) {
       l.swapLR = false;
       keepL.push_back(l);
     } else {
-      keepL.push_back(c); // a left-side event, or one moved here that was not a pair, stays on the L track
+      // A left-side event, or one moved here that was not a pair, stays on the L track.
+      keepL.push_back(c);
       keepL.back().side = 0;
     }
   }
@@ -760,16 +885,20 @@ int Importer::splitStereo(int track, std::string *why) {
   return track;
 }
 
+// True when deleting the track can't lose anything: no events (not even removed ones), no events that belong to it
+// elsewhere, no automation.
 bool Importer::trackIsEmpty(int track) const {
   if (track < 0 || track >= (int)s_.tracks.size()) return false;
   const Track &t = s_.tracks[(size_t)track];
   if (!t.clips.empty() || !t.volEnv.empty() || !t.panEnv.empty()) return false;
-  for (auto &o : s_.tracks) // an event moved away from it still belongs to it
+  // An event moved away from it still belongs to it.
+  for (auto &o : s_.tracks)
     for (auto &c : o.clips)
       if (c.home == t.uid) return false;
   return true;
 }
 
+// Returns the indexes of all empty tracks.
 std::vector<int> Importer::emptyTracks() const {
   std::vector<int> out;
   for (size_t i = 0; i < s_.tracks.size(); i++)
@@ -777,17 +906,20 @@ std::vector<int> Importer::emptyTracks() const {
   return out;
 }
 
+// Deletes the empty tracks, also from the copy kept for switching the .L / .R setting. `names` gets their names.
+// Returns how many went.
 int Importer::removeEmptyTracks(std::vector<std::string> *names) {
   std::vector<std::string> own;
   if (!names) names = &own;
   int n = 0;
-  for (int i = (int)s_.tracks.size() - 1; i >= 0; i--) // from the end: the indexes stay right
+  // From the end, so the indexes stay right.
+  for (int i = (int)s_.tracks.size() - 1; i >= 0; i--)
     if (trackIsEmpty(i)) {
       if (names) names->insert(names->begin(), s_.tracks[(size_t)i].name);
       s_.tracks.erase(s_.tracks.begin() + i);
       n++;
     }
-  // the copy kept for the .L / .R setting: the same (empty) tracks go there too, by name
+  // The copy kept for the .L / .R setting: the same (empty) tracks go there too, by name.
   if (n && haveUnmerged_ && names)
     for (int i = (int)unmerged_.size() - 1; i >= 0; i--) {
       const Track &t = unmerged_[(size_t)i];
@@ -797,6 +929,8 @@ int Importer::removeEmptyTracks(std::vector<std::string> *names) {
   return n;
 }
 
+// Adds an empty track ("New track <n>") to move events onto, with the channel count and folder of the track `like`.
+// Returns its index.
 int Importer::addTrack(int like) {
   Track t;
   int n = 1;
@@ -815,6 +949,7 @@ int Importer::addTrack(int like) {
   return (int)s_.tracks.size() - 1;
 }
 
+// Puts the tracks into a new order (newOrder[new position] = old index). A list of the wrong size is ignored.
 void Importer::reorderTracks(const std::vector<int> &newOrder) {
   if (newOrder.size() != s_.tracks.size()) return;
   std::vector<Track> t;
@@ -823,7 +958,7 @@ void Importer::reorderTracks(const std::vector<int> &newOrder) {
   s_.tracks = std::move(t);
 }
 
-// clip gain (constant x clip automation) of the clip that plays at t, 1 where nothing plays
+// Returns the clip gain (constant times clip automation) of the clip that plays at time t, or 1 where nothing plays.
 static double clipGainAt(const Track &t, double time) {
   for (auto &c : t.clips) {
     if (c.excluded || time < c.pos || time > c.pos + c.len) continue;
@@ -832,15 +967,20 @@ static double clipGainAt(const Track &t, double time) {
   return 1.0;
 }
 
+// Returns the track volume as imported at time t: the track automation (or fader), times the clip gain when that is
+// folded into the track.
 double Importer::trackVolumeAt(const Track &t, double time, const ImportOptions &opt) const {
   double v = t.volEnv.empty() ? t.volume : envAt(t.volEnv, time, t.volume);
   if (opt.clipGain && opt.clipGainToTrack) v *= clipGainAt(t, time);
   return v;
 }
 
+// Returns the track volume envelope as written. Without folding it is the track's own automation; with clip gain
+// folded in, the envelope is sampled at every place the volume can change (track points, clip edges with a short
+// step, clip gain points), and repeated values are thinned out.
 std::vector<GainPoint> Importer::trackVolumeEnvelope(const Track &t, const ImportOptions &opt) const {
   if (!(opt.clipGain && opt.clipGainToTrack)) return t.volEnv;
-  // every place where the volume changes: the track's own points, each clip's edges and its gain points
+  // Every place where the volume changes: the track's own points, each clip's edges and its gain points.
   bool any = !t.volEnv.empty();
   std::vector<double> times;
   for (auto &p : t.volEnv) times.push_back(p.time);
@@ -864,12 +1004,12 @@ std::vector<GainPoint> Importer::trackVolumeEnvelope(const Track &t, const Impor
     double v = trackVolumeAt(t, tm, opt);
     if (out.size() >= 2 && std::fabs(out.back().gain - v) < 1e-9 && std::fabs(out[out.size() - 2].gain - v) < 1e-9)
       out.back().time = tm; // the same value three times: keep the line, drop the middle point
-    else
-      out.push_back({tm, v});
+    else out.push_back({tm, v});
   }
   return out;
 }
 
+// Returns the color a track is imported with: its own, else its folder's (when folders are on), else none.
 uint32_t Importer::trackColor(const Track &t, const ImportOptions &opt) const {
   if (t.color) return t.color;
   if (opt.folders && !t.group.empty())
@@ -878,6 +1018,8 @@ uint32_t Importer::trackColor(const Track &t, const ImportOptions &opt) const {
   return 0;
 }
 
+// Switches the automatic .L / .R merge. The tracks are rebuilt from the copy taken at the first switch, so event
+// edits are reset; folders stay, and tracks go back into them by name. Returns the number of merged pairs.
 int Importer::setMergeStereo(bool on) {
   if (!haveUnmerged_) {
     unmerged_ = s_.tracks;
@@ -886,15 +1028,16 @@ int Importer::setMergeStereo(bool on) {
   s_.tracks = unmerged_;
   int n = on ? mergeStereoTracks() : 0;
   assignUids();
-  // keep the folders as the user set them up; tracks go back to their folder by name
+  // Keep the folders as the user set them up; tracks go back to their folder by name.
   for (auto &t : s_.tracks) t.group = groupFor(t);
   return n;
 }
 
-// a and b use channel 1 and channel 2 of the same stereo files, event for event (one stereo file the AAF
-// splits into two mono tracks, whatever their names)
+// True when a and b use channel 1 and channel 2 of the same stereo files, event for event: one stereo file that the
+// AAF splits into two mono tracks, whatever their names.
 static bool channelPair(const Session &s, const Track &a, const Track &b) {
-  if (a.channels != 1 || b.channels != 1 || !a.mergedFrom.empty() || !b.mergedFrom.empty() || !sameTimeline(a, b)) return false;
+  if (a.channels != 1 || b.channels != 1 || !a.mergedFrom.empty() || !b.mergedFrom.empty() || !sameTimeline(a, b))
+    return false;
   auto fileOf = [&](int m) -> std::string {
     if (m < 0 || m >= (int)s.media.size()) return std::string();
     const Media &md = s.media[(size_t)m];
@@ -910,9 +1053,12 @@ static bool channelPair(const Session &s, const Track &a, const Track &b) {
   return true;
 }
 
+// Merges stereo pairs in place: first neighboring tracks that are the two channels of the same stereo files, then
+// tracks named .L / .R whose events line up. Pairs that don't line up get a warning. Returns how many pairs were
+// merged.
 int Importer::mergeStereoTracks() {
   int merged = 0;
-  // neighbors that are the two channels of the same stereo files: one stereo track
+  // Neighbors that are the two channels of the same stereo files become one stereo track.
   for (size_t i = 0; i + 1 < s_.tracks.size(); i++) {
     if (!channelPair(s_, s_.tracks[i], s_.tracks[i + 1])) continue;
     std::string ln = s_.tracks[i].name, rn = s_.tracks[i + 1].name;
@@ -923,6 +1069,8 @@ int Importer::mergeStereoTracks() {
     s_.tracks[i].name = s_.tracks[i].aafName = name;
     merged++;
   }
+
+  // Tracks named .L / .R with the same base name.
   for (size_t i = 0; i < s_.tracks.size(); i++) {
     std::string bl;
     char sl;
@@ -944,7 +1092,8 @@ int Importer::mergeStereoTracks() {
       L.panR = R.pan;
       L.pan = 0.0; // the hard L / hard R pan of the halves is now the stereo file itself
       if (!L.panEnv.empty() || !R.panEnv.empty())
-        s_.warnings.push_back("\"" + bl + "\": pan automation of the L/R tracks is not carried over to the stereo track.");
+        s_.warnings.push_back("\"" + bl +
+                              "\": pan automation of the L/R tracks is not carried over to the stereo track.");
       L.panEnv.clear();
       L.name = bl;
       L.aafName = bl;
@@ -964,8 +1113,13 @@ int Importer::mergeStereoTracks() {
   return merged;
 }
 
-// ------------------------------------------------------------------ media
+// ------------------------------------------------------------------ Media
 
+// Makes every media file the imported events use ready for REAPER: embedded audio is extracted, MXF and AIFF are
+// converted to Broadcast WAV, WAV is copied or linked in place, and missing files keep their original path so REAPER
+// shows them offline. Then every event gets its file (mono files of one multichannel event are interleaved), files
+// nobody uses are deleted again, and a log is written next to the audio. Returns false when cancelled through
+// `progress`.
 bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Progress &progress) {
   MediaReport r;
   std::string dest = opt.destDir.empty() ? dirName(s_.aafPath) : opt.destDir;
@@ -977,7 +1131,7 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
     return madeDir;
   };
 
-  // which media are used by imported tracks
+  // Which media are used by imported tracks.
   std::set<int> used;
   for (auto &t : s_.tracks)
     if (t.import)
@@ -986,13 +1140,15 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
           for (auto &src : c.sources)
             if (src.media >= 0) used.insert(src.media);
 
+  // One step per media file, plus one for the rest.
   size_t step = 0, total = used.size() + 1;
   for (int mi : used) {
     Media &m = s_.media[(size_t)mi];
     if (progress) {
-      const char *verb = m.kind == MediaKind::Embedded ? "Extracting"
-                       : (m.kind == MediaKind::Mxf || m.kind == MediaKind::Aiff) ? "Converting"
-                       : opt.copyToSubdir ? "Copying" : "Linking";
+      const char *verb = m.kind == MediaKind::Embedded                             ? "Extracting"
+                         : (m.kind == MediaKind::Mxf || m.kind == MediaKind::Aiff) ? "Converting"
+                         : opt.copyToSubdir                                        ? "Copying"
+                                                                                   : "Linking";
       std::string fn = m.kind == MediaKind::Embedded || m.foundPath.empty() ? m.name : baseName(m.foundPath);
       if (!progress((double)step / (double)total,
                     strprintf("%s %s  \xc2\xb7  %d / %d", verb, fn.c_str(), (int)step + 1, (int)used.size())))
@@ -1003,8 +1159,12 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
     std::string desc = m.name;
 
     if (m.kind == MediaKind::Embedded) {
-      if (!ensureDir()) { s_.warnings.push_back("Cannot create folder " + target); continue; }
-      if (fileExists(m.foundPath)) { // already unpacked for the dialog's waveforms: that file is copied
+      if (!ensureDir()) {
+        s_.warnings.push_back("Cannot create folder " + target);
+        continue;
+      }
+      // Already unpacked for the dialog's waveforms: that file is copied.
+      if (fileExists(m.foundPath)) {
         std::string out = joinPath(target, baseName(m.foundPath));
         if (fileExists(out) || copyFile(m.foundPath, out)) {
           m.outPath = out;
@@ -1020,11 +1180,13 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
     if (!fileExists(m.foundPath)) {
       r.missing++;
       r.missingNames.push_back(m.name);
-      // keep the original location so REAPER shows the item offline and it can be relinked
+      // Keep the original location so REAPER shows the item offline and it can be relinked.
       m.outPath = uriToPath(m.originalUri);
       continue;
     }
     r.found++;
+
+    // MXF and AIFF are rewritten as Broadcast WAV with their timecode; WAV is used as it is (copied when asked).
     PcmInfo info;
     if (m.kind == MediaKind::Mxf || m.kind == MediaKind::Aiff) {
       bool ok = m.kind == MediaKind::Mxf ? readMxfInfo(m.foundPath, &info) : readAiffInfo(m.foundPath, &info);
@@ -1033,7 +1195,10 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
         m.outPath = m.foundPath;
         continue;
       }
-      if (!ensureDir()) { s_.warnings.push_back("Cannot create folder " + target); continue; }
+      if (!ensureDir()) {
+        s_.warnings.push_back("Cannot create folder " + target);
+        continue;
+      }
       std::string out = uniquePath(joinPath(target, safeFileName(stemName(m.foundPath)) + ".wav"));
       int64_t tref = info.timeReference >= 0 ? info.timeReference : m.timeReference;
       if (convertToBwf(m.foundPath, info, out, tref, desc, &err)) {
@@ -1043,11 +1208,15 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
         s_.warnings.push_back(err);
         m.outPath = m.foundPath;
       }
-    } else { // WAV stays WAV
+    } else {
+      // WAV stays WAV.
       if (opt.copyToSubdir) {
-        if (!ensureDir()) { s_.warnings.push_back("Cannot create folder " + target); continue; }
+        if (!ensureDir()) {
+          s_.warnings.push_back("Cannot create folder " + target);
+          continue;
+        }
         std::string out = joinPath(target, baseName(m.foundPath));
-        // the same source may be listed twice; copy once
+        // The same source may be listed twice; copy once.
         if (fileExists(out) || copyFile(m.foundPath, out)) {
           m.outPath = out;
           r.copied++;
@@ -1055,12 +1224,11 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
           s_.warnings.push_back("Could not copy " + m.foundPath);
           m.outPath = m.foundPath;
         }
-      } else
-        m.outPath = m.foundPath;
+      } else m.outPath = m.foundPath;
     }
   }
 
-  // clips -> file. Multichannel clips built from mono files get one interleaved BWF.
+  // Clips get their files. Multichannel clips built from mono files get one interleaved BWF.
   std::map<std::vector<int>, std::string> interleaved;
   for (auto &t : s_.tracks) {
     if (!t.import) continue;
@@ -1068,64 +1236,86 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
       if (c.excluded) continue;
       c.chanMode = 0;
       if (c.sources.empty() || c.sources[0].media < 0) continue;
-      // left and right exchanged: an L / R pair is interleaved the other way round (this is the
-      // last step before the session is written, so the clip can be changed here)
+      // Left and right exchanged: an L / R pair is interleaved the other way round (this is the last step before the
+      // session is written, so the clip can be changed here).
       if (c.swapLR && c.sources.size() == 2) {
         std::swap(c.sources[0], c.sources[1]);
         c.swapLR = false;
       }
+
+      // One source: the file itself, with a channel mode when only one channel of it is used.
       const Media &m0 = s_.media[(size_t)c.sources[0].media];
       if (c.sources.size() == 1) {
         c.outPath = m0.outPath;
         int ch = c.sources[0].channel;
         if (ch > 0 && m0.channels == 2) c.chanMode = ch == 1 ? 3 : 4;
-        else if (ch > 0 && m0.channels > 2) c.chanMode = 2 + ch; // REAPER: 3+ = mono channel n-2
+        else if (ch > 0 && m0.channels > 2) c.chanMode = 2 + ch;          // REAPER: 3+ = mono channel n-2
         else if (ch == 0 && m0.channels == 2 && c.swapLR) c.chanMode = 1; // REAPER: reverse stereo
         continue;
       }
-      // several sources
+      // Several sources.
       std::vector<int> key;
       bool allMono = true, allThere = true;
       for (auto &src : c.sources) {
         key.push_back(src.media);
-        if (src.media < 0) { allThere = false; break; }
+        if (src.media < 0) {
+          allThere = false;
+          break;
+        }
         const Media &m = s_.media[(size_t)src.media];
         if (m.channels != 1) allMono = false;
         if (!fileExists(m.outPath)) allThere = false;
       }
-      // all channels of one multichannel file
+      // All channels of one multichannel file.
       bool sameFile = true;
       for (auto &src : c.sources) sameFile = sameFile && src.media == c.sources[0].media;
-      if (sameFile) { c.outPath = m0.outPath; continue; }
+      if (sameFile) {
+        c.outPath = m0.outPath;
+        continue;
+      }
 
       auto it = interleaved.find(key);
-      if (it != interleaved.end()) { c.outPath = it->second; continue; }
+      if (it != interleaved.end()) {
+        c.outPath = it->second;
+        continue;
+      }
       if (!allMono || !allThere) {
         if (!allThere) {
-          // offline: point at the first channel so the item is visible and relinkable
+          // Offline: point at the first channel so the item is visible and relinkable.
           c.outPath = m0.outPath;
         } else {
-          s_.warnings.push_back("\"" + c.name + "\": channels from multichannel files are not combined yet, only the first is used.");
+          s_.warnings.push_back("\"" + c.name +
+                                "\": channels from multichannel files are not combined yet, only the first is used.");
           c.outPath = m0.outPath;
         }
         continue;
       }
+
+      // Mono files: interleave them into one file (once per combination of sources).
       std::vector<std::string> srcs;
       std::vector<PcmInfo> infos;
       bool ok = true;
       for (auto &src : c.sources) {
         PcmInfo pi;
         const std::string &p = s_.media[(size_t)src.media].outPath;
-        if (!readWavInfo(p, &pi)) { ok = false; break; }
+        if (!readWavInfo(p, &pi)) {
+          ok = false;
+          break;
+        }
         srcs.push_back(p);
         infos.push_back(pi);
       }
-      if (!ok || !ensureDir()) { c.outPath = m0.outPath; continue; }
+      if (!ok || !ensureDir()) {
+        c.outPath = m0.outPath;
+        continue;
+      }
       std::string base = safeFileName(stemName(m0.outPath));
       std::string out = uniquePath(joinPath(target, base + "_" + std::to_string(c.sources.size()) + "ch.wav"));
       int64_t tref = infos[0].timeReference >= 0 ? infos[0].timeReference : m0.timeReference;
       std::string err;
-      if (progress && !progress((double)step / (double)total, "Combining " + base + " to " + std::to_string(c.sources.size()) + " channels")) return false;
+      if (progress && !progress((double)step / (double)total,
+                                "Combining " + base + " to " + std::to_string(c.sources.size()) + " channels"))
+        return false;
       if (interleaveToBwf(srcs, infos, out, tref, m0.name, &err)) {
         interleaved[key] = out;
         c.outPath = out;
@@ -1136,7 +1326,7 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
       }
     }
   }
-  // files olAAF wrote that no clip uses any more (e.g. mono halves of a combined stereo file)
+  // Files OLAAF wrote that no clip uses any more (for example the mono halves of a combined stereo file) are deleted.
   std::set<std::string> usedFiles;
   for (auto &t : s_.tracks)
     if (t.import)
@@ -1150,20 +1340,26 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
       std::remove(m.outPath.c_str());
   }
 
-  // a plain text log next to the audio, so problems can be traced on any machine
+  // A plain text log next to the audio, so problems can be traced on any machine. It is appended to the import report
+  // later.
   if (ensureDir()) {
     r.logPath = joinPath(target, "OLAAF import log.txt");
     if (FILE *lf = openUtf8(r.logPath, "wb")) {
-      fprintf(lf, "OLAAF import log\nAAF: %s\n%s %s %s\n%d Hz, %.3g fps, start %s\ndestination: %s\n\n", s_.aafPath.c_str(),
-              s_.company.c_str(), s_.product.c_str(), s_.version.c_str(), s_.sampleRate, s_.fps,
+      fprintf(lf, "OLAAF import log\nAAF: %s\n%s %s %s\n%d Hz, %.3g fps, start %s\ndestination: %s\n\n",
+              s_.aafPath.c_str(), s_.company.c_str(), s_.product.c_str(), s_.version.c_str(), s_.sampleRate, s_.fps,
               formatTC(s_.start, s_.fps).c_str(), target.c_str());
       for (int mi : used) {
         const Media &m = s_.media[(size_t)mi];
-        const char *k = m.kind == MediaKind::Embedded ? "embedded" : m.kind == MediaKind::Mxf ? "mxf"
-                      : m.kind == MediaKind::Aiff ? "aiff" : m.kind == MediaKind::Wav ? "wav" : "?";
+        const char *k = m.kind == MediaKind::Embedded ? "embedded"
+                        : m.kind == MediaKind::Mxf    ? "mxf"
+                        : m.kind == MediaKind::Aiff   ? "aiff"
+                        : m.kind == MediaKind::Wav    ? "wav"
+                                                      : "?";
         fprintf(lf, "[%s] %s\n  aaf:  %s\n  found: %s\n  used: %s%s\n", k, m.name.c_str(), m.originalUri.c_str(),
                 m.foundPath.empty() ? "-" : m.foundPath.c_str(), m.outPath.c_str(),
-                fileExists(m.outPath) ? "" : usedFiles.count(m.outPath) ? "   (MISSING)" : "   (combined into a multichannel file)");
+                fileExists(m.outPath)        ? ""
+                : usedFiles.count(m.outPath) ? "   (MISSING)"
+                                             : "   (combined into a multichannel file)");
       }
       fprintf(lf, "\ntracks:\n");
       for (auto &t : s_.tracks) {
@@ -1186,8 +1382,9 @@ bool Importer::prepareMedia(const ImportOptions &opt, MediaReport *rep, const Pr
 
 // ------------------------------------------------------------------ REAPER chunks
 
+// Quotes a string for a REAPER project file.
 static std::string q(const std::string &s) {
-  // RPP strings: use a quote character the text does not contain
+  // RPP strings: use a quote character the text does not contain.
   if (s.find('"') == std::string::npos) return "\"" + s + "\"";
   if (s.find('\'') == std::string::npos) return "'" + s + "'";
   std::string t = s;
@@ -1195,9 +1392,10 @@ static std::string q(const std::string &s) {
   return "`" + t + "`";
 }
 
+// Formats a number for a REAPER project file, precise enough for sample-accurate positions.
 static std::string num(double v) { return strprintf("%.10f", v); }
 
-// a color for the project file: 0x01000000 ("a color of its own") plus the color in the system's order
+// Returns a color for the project file: 0x01000000 ("a color of its own") plus the color in the system's order.
 static uint32_t nativeColor(uint32_t rgb, const ImportOptions &opt) {
   if (!rgb) return 0;
   rgb &= 0xffffff;
@@ -1206,7 +1404,7 @@ static uint32_t nativeColor(uint32_t rgb, const ImportOptions &opt) {
   return 0x1000000u | (b << 16) | (g << 8) | r;
 }
 
-// a track added in the dialog that nothing was moved onto
+// True for a track added in the dialog that nothing was moved onto (it is not written).
 static bool emptyCreated(const Track &t) {
   if (!t.created) return false;
   for (auto &c : t.clips)
@@ -1214,17 +1412,23 @@ static bool emptyCreated(const Track &t) {
   return true;
 }
 
+// Writes the REAPER track chunks of the import: the video track on top, then the folders with their tracks (each
+// folder opened right before its first track and closed after its last), then the tracks outside any folder. Each
+// track carries its volume and pan automation, and each event becomes an item with its fades, clip gain, pan, source
+// offset, channel mode and file. Tracks put on existing REAPER tracks also get their items and envelopes separately,
+// for the extension to add.
 std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
   std::vector<TrackChunk> out;
 
-  // video reference on top
+  // The video reference on top.
   if (opt.video && !s_.video.empty()) {
     TrackChunk v;
     v.text = "<TRACK\nNAME \"VIDEO\"\nNCHAN 2\n";
     for (auto &vc : s_.video) {
       std::string f = vc.foundPath.empty() ? uriToPath(vc.originalUri) : vc.foundPath;
       double len = vc.len;
-      if (vc.manual || len <= 0) { // length unknown here: the AAF's length for now, REAPER sets the file's own
+      // Length unknown here: the AAF's length for now; REAPER sets the file's own later.
+      if (vc.manual || len <= 0) {
         len = std::max(1.0, s_.end - vc.pos);
         v.videoFromFile = true;
       }
@@ -1236,8 +1440,8 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
     out.push_back(v);
   }
 
-  // the order tracks are written in: folder by folder (as listed, each with its sub-folders), then the tracks
-  // outside any folder. Each entry knows the folders that open right before it and how many close after it.
+  // The order tracks are written in: folder by folder (as listed, each with its sub-folders), then the tracks outside
+  // any folder. Each entry knows the folders that open right before it and how many close after it.
   struct Entry {
     std::vector<std::string> open;
     const Track *t;
@@ -1282,6 +1486,8 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
   } else
     for (auto &t : s_.tracks)
       if (t.import && !emptyCreated(t)) order.push_back({{}, &t, 0, ""});
+
+  // Write the tracks in that order, each preceded by the folder tracks that open before it.
   for (size_t oi = 0; oi < order.size(); oi++) {
     const Track &t = *order[oi].t;
     const std::string &grp = order[oi].grp;
@@ -1289,7 +1495,8 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
     for (auto &key : order[oi].open) {
       const Folder *fd = const_cast<Session &>(s_).folder(key);
       TrackChunk f;
-      f.text = "<TRACK\nNAME " + q(fd->name) + "\n" + (fd->color ? strprintf("PEAKCOL %u\n", nativeColor(fd->color, opt)) : std::string()) +
+      f.text = "<TRACK\nNAME " + q(fd->name) + "\n" +
+               (fd->color ? strprintf("PEAKCOL %u\n", nativeColor(fd->color, opt)) : std::string()) +
                "ISBUS 1 1\nNCHAN 2\n>\n";
       f.folderDepth = 1;
       f.color = fd->color;
@@ -1305,7 +1512,7 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
     c += "VOLPAN " + num(t.volume) + " " + num(t.pan) + " -1 -1 1\n";
     int nch = t.channels <= 2 ? 2 : (t.channels + 1) / 2 * 2;
     c += strprintf("NCHAN %d\n", nch);
-    // a track put on an existing REAPER track keeps that track's envelopes, unless they are overwritten
+    // A track put on an existing REAPER track keeps that track's envelopes, unless they are overwritten.
     bool matched = !t.target.empty();
     bool envToTrack = !matched || opt.overwriteEnvelopes;
     std::vector<GainPoint> vol = trackVolumeEnvelope(t, opt);
@@ -1316,12 +1523,14 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
       volChunk += ">\n";
     }
     if (!t.panEnv.empty()) {
-      // REAPER pan envelopes run the other way round: +1 = left, -1 = right
+      // REAPER pan envelopes run the other way round: +1 = left, -1 = right.
       panChunk = "<PANENV2\nACT 1 -1\nVIS 1 1 1\nLANEHEIGHT 0 0\nARM 0\nDEFSHAPE 0 -1 -1\n";
       for (auto &pt : t.panEnv) panChunk += "PT " + num(pt.time + opt.tcOffset) + " " + num(-pt.gain) + " 0\n";
       panChunk += ">\n";
     }
     c += volChunk + panChunk;
+
+    // One item per event that is not removed.
     std::vector<std::string> items;
     for (auto &k : t.clips) {
       if (k.excluded) continue;
@@ -1335,10 +1544,13 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
       c += strprintf("FADEOUT %d %s 0\n", opt.fades ? k.fadeOut.shape : 0, num(fo).c_str());
       if (k.mute) c += "MUTE 1 0\n";
       c += "NAME " + q(k.name) + "\n";
-      // clip gain on the item, or folded into the track envelope (not when that envelope is not written)
+      // Clip gain on the item, or folded into the track envelope (not when that envelope is not written).
       bool onItem = opt.clipGain && (!opt.clipGainToTrack || !envToTrack);
-      // an event of one side of a combined stereo track: panned hard to its side
-      double itemPan = (t.channels == 2 && !t.mergedFrom.empty() && k.sources.size() == 1) ? (k.side == 1 ? -1.0 : k.side == 2 ? 1.0 : 0.0) : 0.0;
+      // An event of one side of a combined stereo track is panned hard to its side.
+      double itemPan = (t.channels == 2 && !t.mergedFrom.empty() && k.sources.size() == 1) ? (k.side == 1   ? -1.0
+                                                                                              : k.side == 2 ? 1.0
+                                                                                                            : 0.0)
+                                                                                           : 0.0;
       c += "VOLPAN " + num(onItem ? k.gain : 1.0) + " " + num(itemPan) + " 1 -1\n";
       c += "SOFFS " + num(k.srcOffset) + "\n";
       if (k.chanMode) c += strprintf("CHANMODE %d\n", k.chanMode);
@@ -1353,7 +1565,7 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
       c += "FILE " + q(f) + "\n";
       c += ">\n";
       if (onItem && !k.gainEnv.empty()) {
-        // clip gain automation -> take volume envelope (times from item start, linear amplitude)
+        // Clip gain automation becomes the take volume envelope (times from the item start, linear amplitude).
         c += "<VOLENV\nACT 1 -1\nVIS 1 1 1\nLANEHEIGHT 0 0\nARM 0\nDEFSHAPE 0 -1 -1\n";
         for (auto &pt : k.gainEnv) c += "PT " + num(pt.time) + " " + num(pt.gain) + " 0\n";
         c += ">\n";
@@ -1363,7 +1575,7 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
     }
     c += ">\n";
     if (closes) {
-      // ISBUS 2 -1 closes the folder (-2: a sub-folder and the folder around it)
+      // ISBUS 2 -1 closes the folder (-2: a sub-folder and the folder around it).
       size_t pos = c.find("\nNCHAN");
       c.insert(pos, strprintf("\nISBUS 2 -%d", closes));
     }
@@ -1374,6 +1586,8 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
     tc.color = tcol;
     tc.targetGuid = t.target;
     tc.items = std::move(items);
+
+    // For an existing REAPER track: the envelopes and the time range they replace there.
     if (matched && opt.overwriteEnvelopes) {
       for (auto &pt : vol) tc.volEnv.push_back({pt.time + opt.tcOffset, pt.gain});
       for (auto &pt : t.panEnv) tc.panEnv.push_back({pt.time + opt.tcOffset, -pt.gain});
@@ -1386,8 +1600,10 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
         if (first || k.pos + k.len > tc.rangeEnd) tc.rangeEnd = k.pos + k.len;
         first = false;
       }
-      for (auto &pt : vol) tc.rangeStart = std::min(tc.rangeStart, pt.time), tc.rangeEnd = std::max(tc.rangeEnd, pt.time);
-      for (auto &pt : t.panEnv) tc.rangeStart = std::min(tc.rangeStart, pt.time), tc.rangeEnd = std::max(tc.rangeEnd, pt.time);
+      for (auto &pt : vol)
+        tc.rangeStart = std::min(tc.rangeStart, pt.time), tc.rangeEnd = std::max(tc.rangeEnd, pt.time);
+      for (auto &pt : t.panEnv)
+        tc.rangeStart = std::min(tc.rangeStart, pt.time), tc.rangeEnd = std::max(tc.rangeEnd, pt.time);
       tc.rangeStart += opt.tcOffset;
       tc.rangeEnd += opt.tcOffset;
     }
@@ -1396,13 +1612,16 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
   return out;
 }
 
+// Writes a complete REAPER project with the sample rate, the markers and all tracks, for the command line tool and
+// REAPER's project import.
 std::string Importer::projectRpp(const ImportOptions &opt) const {
   std::string r = "<REAPER_PROJECT 0.1 \"7.0/OLAAF\" 0\n";
   r += strprintf("SAMPLERATE %d 0 0\n", s_.sampleRate);
   if (opt.markers) {
     int n = 1;
     for (auto &m : s_.markers)
-      r += strprintf("MARKER %d %s %s 0\n", n++, num(m.pos + opt.tcOffset).c_str(), q(m.name.empty() ? m.comment : m.name).c_str());
+      r += strprintf("MARKER %d %s %s 0\n", n++, num(m.pos + opt.tcOffset).c_str(),
+                     q(m.name.empty() ? m.comment : m.name).c_str());
   }
   for (auto &c : trackChunks(opt)) r += c.text; // (a new project: there are no existing tracks to match)
   r += ">\n";

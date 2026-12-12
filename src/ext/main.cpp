@@ -1,11 +1,15 @@
-// olAAF - AAF import for REAPER
+// OLAAF - AAF import for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// REAPER extension entry point.
-//  * File > Open project / drag and drop of an .aaf  -> opens the AAF as a new REAPER project
-//  * Action "OLAAF: Import AAF into current project..." -> adds the AAF tracks to the open project
+// The REAPER extension's entry point and everything that talks to REAPER's API. There are two ways in:
+//   * File > Open project, or dropping an .aaf on REAPER, opens the AAF as a new REAPER project.
+//   * The action "OLAAF: Import AAF into current project..." (also under Extensions > dmajorsound > OLAAF) adds the
+//     AAF's tracks to the open project, with the import window open next to REAPER.
+// Both read the AAF with a progress window, show the import dialog and then write the media and build the tracks.
+// This file also provides the dialog's REAPER services (DialogHost), the listening preview and the settings kept in
+// REAPER's extension settings.
 
-// C++ headers first: SWELL (mac/linux) and windows.h define min/max macros
+// C++ headers first: SWELL (macOS and Linux) and windows.h define min and max as macros.
 #include <algorithm>
 #include "../core/audiofile.h"
 #include "../core/importer.h"
@@ -36,6 +40,8 @@ extern char **environ;
 #include <commdlg.h>
 #endif
 
+// Only the REAPER API functions named here are loaded (REAPERAPI_MINIMAL), which keeps the extension working with
+// every REAPER version that has them.
 #define REAPERAPI_IMPLEMENT
 #define REAPERAPI_MINIMAL
 #define REAPERAPI_WANT_AddExtensionsMainMenu
@@ -92,13 +98,18 @@ extern char **environ;
 #define REAPERAPI_WANT_GetTrackStateChunk
 #include "reaper_plugin.h"
 #include "reaper_plugin_functions.h"
+
+// REAPER's headers bring in windows.h or SWELL, which define min and max as macros again.
 #undef min
 #undef max
 
 using namespace olaaf;
 
+// The command id REAPER gave the import action; 0 until it is registered.
 static int g_cmdImport = 0;
 
+// Returns the summary shown after an import: the AAF's name and origin, how many tracks and clips came in, what
+// happened to the media, which files are missing, where the report is, and up to eight notes from the reading.
 static std::string summary(const Importer &imp, const MediaReport &rep, int merged) {
   const Session &s = const_cast<Importer &>(imp).session();
   int clips = 0, tracks = 0;
@@ -125,36 +136,40 @@ static std::string summary(const Importer &imp, const MediaReport &rep, int merg
   for (auto &w : s.warnings) {
     if (w.rfind("AAF: ", 0) == 0) continue; // parser noise
     if (!shown++) m += "\nNotes:\n";
-    if (shown > 8) { m += "  ...\n"; break; }
+    if (shown > 8) {
+      m += "  ...\n";
+      break;
+    }
     m += "  " + w + "\n";
   }
   return m;
 }
 
-// ---------------------------------------------------------------- remembered settings
+// ---------------------------------------------------------------- Remembered settings
 
+// Reads and writes an on / off setting in REAPER's extension settings (section "olAAF", kept for older installs).
 static bool getFlag(const char *key, bool def) {
   const char *v = GetExtState("olAAF", key);
   return (v && *v) ? v[0] == '1' : def;
 }
 static void setFlag(const char *key, bool v) { SetExtState("olAAF", key, v ? "1" : "0", true); }
 
-// media folders the user located before (newest first); searched again on the next import
+// Returns the media folders the user located before, newest first; they are searched again on the next import.
 static std::vector<std::string> loadMediaFolders() {
   std::vector<std::string> out;
   const char *v = GetExtState("olAAF", "mediaFolders");
   std::string cur;
-  for (const char *p = v ? v : ""; ; p++) {
+  for (const char *p = v ? v : "";; p++) {
     if (*p == '\n' || !*p) {
       if (!cur.empty()) out.push_back(cur);
       cur.clear();
       if (!*p) break;
-    } else
-      cur += *p;
+    } else cur += *p;
   }
   return out;
 }
 
+// Keeps the six newest media folders, without repeats, one per line.
 static void saveMediaFolders(const std::vector<std::string> &folders) {
   std::vector<std::string> keep;
   for (auto &f : folders)
@@ -164,6 +179,7 @@ static void saveMediaFolders(const std::vector<std::string> &folders) {
   SetExtState("olAAF", "mediaFolders", v.c_str(), true);
 }
 
+// Fills the import options with the choices remembered from the last import.
 static void loadSettings(ImportOptions &o) {
   o.copyToSubdir = false; // always starts off: WAVs stay where they are unless asked for this import
   o.mergeStereo = getFlag("merge", true);
@@ -179,6 +195,7 @@ static void loadSettings(ImportOptions &o) {
   if (d && *d && getFlag("destCustom", false)) o.destDir = d;
 }
 
+// Remembers the import options for the next import. `defaultDest` is the folder OLAAF would pick by itself.
 static void saveSettings(const ImportOptions &o, const std::string &defaultDest) {
 
   setFlag("merge", o.mergeStereo);
@@ -189,31 +206,37 @@ static void saveSettings(const ImportOptions &o, const std::string &defaultDest)
   setFlag("markers", o.markers);
   setFlag("folders", o.folders);
   setFlag("subFolders", o.subFolders);
+
   // remember a destination only when the user chose one (not the project folder)
   bool custom = o.destDir != defaultDest;
   setFlag("destCustom", custom);
   if (custom) SetExtState("olAAF", "dest", o.destDir.c_str(), true);
 }
 
-// a value of automation at time t (absolute), straight lines between the points; none: def
+// Returns the value of an automation lane at the absolute time t, in a straight line between its points. Without
+// automation it returns `def`.
 static double envAt(const std::vector<std::pair<double, double>> *env, double t, double def) {
   if (!env || env->empty()) return def;
   if (t <= env->front().first) return env->front().second;
   if (t >= env->back().first) return env->back().second;
-  auto it = std::upper_bound(env->begin(), env->end(), t, [](double x, const std::pair<double, double> &p) { return x < p.first; });
+  auto it = std::upper_bound(env->begin(), env->end(), t,
+                             [](double x, const std::pair<double, double> &p) { return x < p.first; });
   const auto &b = *it, &a = *(it - 1);
   double f = b.first > a.first ? (t - a.first) / (b.first - a.first) : 0.0;
   return a.second + (b.second - a.second) * f;
 }
 
-// the whole timeline as one source: every event read from its file, placed with the track's level and pan,
-// mixed to stereo
+// The whole timeline as one REAPER source for listening: every event is read from its file and mixed to stereo with
+// its fades and its track's level and pan. REAPER's preview plays it like a file; it has no peaks and is never saved.
 class TimelineSource : public PCM_source {
 public:
   struct Ev {
     int file;
     MixEvent e;
   };
+
+  // Opens each file once, however many events use it. Files REAPER cannot read are left out; they are converted only
+  // on import.
   TimelineSource(const std::vector<MixEvent> &events, double end) : m_end(end) {
     std::vector<std::string> paths;
     for (auto &e : events) {
@@ -230,10 +253,16 @@ public:
       m_ev.push_back({fi, e});
     }
   }
+
+  // Closes the files the source opened.
   ~TimelineSource() override {
     for (auto *f : m_files) delete f;
   }
+
+  // True when no event could be opened, so there is nothing to hear.
   bool empty() const { return m_ev.empty(); }
+
+  // The rest of REAPER's source interface: a fixed stereo source at 48 kHz that cannot be saved or analyzed.
   PCM_source *Duplicate() override { return nullptr; }
   bool IsAvailable() override { return true; }
   const char *GetType() override { return "OLAAFMIX"; }
@@ -250,6 +279,8 @@ public:
   int PeaksBuild_Run() override { return 0; }
   void PeaksBuild_Finish() override {}
 
+  // Mixes the events that fall into the block REAPER asks for. Each event's samples are read from its file in one go
+  // and then placed with its gain, fades, channel choice and pan.
   void GetSamples(PCM_source_transfer_t *b) override {
     int nch = b->nch, len = b->length;
     double sr = b->samplerate, t0 = b->time_s;
@@ -272,9 +303,11 @@ public:
       tr.length = z - a;
       tr.samples = m_buf.data();
       src->GetSamples(&tr);
-      // the track's level and pan at both ends of this stretch (automation), in between in a straight line
+
+      // The track's level and pan at both ends of this stretch (automation), in a straight line in between.
       double ta = t0 + a / sr, tz = t0 + z / sr;
-      // (the volume automation holds the level itself, as OLAAF reads it from the AAF)
+
+      // The volume automation holds the level itself, as OLAAF reads it from the AAF.
       double va = envAt(e.volEnv.get(), ta, e.vol), vz = envAt(e.volEnv.get(), tz, e.vol);
       double pa = envAt(e.panEnv.get(), ta, e.pan), pz = envAt(e.panEnv.get(), tz, e.pan);
       for (int f = 0; f < tr.samples_out && f < z - a; f++) {
@@ -285,7 +318,8 @@ public:
         if (e.fadeIn > 0 && t < e.fadeIn) g *= t / e.fadeIn;
         if (e.fadeOut > 0 && e.len - t < e.fadeOut) g *= std::max(0.0, (e.len - t) / e.fadeOut);
         const ReaSample *in = m_buf.data() + (size_t)f * cn;
-        // one channel of the file, as the AAF says (channel 2 of a stereo file: its right side)
+
+        // One channel of the file, as the AAF says (channel 2 of a stereo file is its right side).
         double one = e.chan >= 0 && e.chan < cn ? in[e.chan] : in[0];
         bool single = e.chan >= 0 && e.chan < cn;
         double l, r;
@@ -311,17 +345,25 @@ private:
   double m_end;
 };
 
-// ------------------------------------------------------------------ listening (REAPER preview)
-// Up to two files at once (an L / R pair of mono files); stopped at the end of the event.
+// ---------------------------------------------------------------- Listening (REAPER's preview)
+//
+// Listening to one event or to the whole timeline through REAPER's preview. An event's parts (one file, or the two
+// files of an L / R pair) are mixed into one source, so a single preview voice is enough; it stops at the end of the
+// event.
 namespace preview {
+// One preview voice: REAPER's register and whether it is playing.
 struct Voice {
   preview_register_t reg{};
   bool on = false;
 };
+
+// Where the event started and how long it is, to stop it at its end; g_timeline is true while the whole timeline
+// plays.
 static Voice g_voice[2];
 static double g_start = 0, g_len = 0;
 static bool g_timeline = false; // pos() reports the timeline position
 
+// REAPER's preview register carries its own lock: a critical section on Windows, a mutex elsewhere.
 static void lockInit(preview_register_t &r) {
 #ifdef _WIN32
   InitializeCriticalSection(&r.cs);
@@ -337,6 +379,7 @@ static void lockFree(preview_register_t &r) {
 #endif
 }
 
+// Stops whatever plays and frees its source.
 static void stop() {
   for (auto &v : g_voice) {
     if (!v.on) continue;
@@ -348,6 +391,8 @@ static void stop() {
   }
 }
 
+// Plays a mix from `start` seconds, in place of whatever played. Takes ownership of `mix`; returns false if it holds
+// nothing to hear.
 static bool playMix(TimelineSource *mix, double start, bool timeline) {
   stop();
   if (mix->empty()) {
@@ -367,7 +412,7 @@ static bool playMix(TimelineSource *mix, double start, bool timeline) {
   return true;
 }
 
-// one event: its parts (one file, or the two files of an L / R pair) as a little mix from 0
+// Plays one event: its parts (one file, or the two files of an L / R pair) as a little mix from 0.
 static bool play(const std::vector<PreviewPart> &parts) {
   if (parts.empty()) return false;
   std::vector<MixEvent> evs;
@@ -387,7 +432,8 @@ static bool play(const std::vector<PreviewPart> &parts) {
   return playMix(new TimelineSource(evs, parts[0].length), 0, false);
 }
 
-// seconds played, -1 when stopped (at the end of the event it stops by itself)
+// Returns the seconds played, or -1 when stopped. At the end of the event (or of the timeline) it stops by itself.
+// While the timeline plays, it returns the timeline position.
 static double pos() {
   if (!g_voice[0].on) return -1;
   preview_register_t &r = g_voice[0].reg;
@@ -419,21 +465,24 @@ static double pos() {
   }
   return std::max(0.0, played);
 }
+
+// Plays the whole timeline, every event mixed, from `start` to `end` in timeline seconds.
 static bool playTimeline(const std::vector<MixEvent> &events, double start, double end) {
   return playMix(new TimelineSource(events, end), start, true);
 }
 } // namespace preview
 
-// the sample rate the REAPER project runs at: its own, or the audio device's
+// Returns the sample rate the REAPER project runs at: its own, or the audio device's; 0 when unknown.
 static double projectSampleRate() {
-  if (GetSetProjectInfo(nullptr, "PROJECT_SRATE_USE", 0, false) >= 0.5) return GetSetProjectInfo(nullptr, "PROJECT_SRATE", 0, false);
+  if (GetSetProjectInfo(nullptr, "PROJECT_SRATE_USE", 0, false) >= 0.5)
+    return GetSetProjectInfo(nullptr, "PROJECT_SRATE", 0, false);
   char buf[64] = "";
   if (GetAudioDeviceInfo("SRATE", buf, sizeof(buf))) return atof(buf);
   return 0.0;
 }
 
-// A readable report of the import, next to the REAPER project (or in the audio folder while the
-// project is not saved yet). Returns its path.
+// Writes a readable report of the import next to the REAPER project, or into the audio folder while the project is
+// not saved yet. Returns its path.
 static std::string writeReport(Importer &imp, const ImportOptions &opt, const MediaReport &rep, int merged) {
   char rpp[4096] = "";
   EnumProjects(-1, rpp, sizeof(rpp));
@@ -442,9 +491,11 @@ static std::string writeReport(Importer &imp, const ImportOptions &opt, const Me
   return writeImportReport(imp.session(), opt, rep, merged, pf, projectSampleRate(), rpp, OLAAF_VERSION_STRING);
 }
 
+// Puts text on the clipboard, for the event's path in the dialog's right-click menu.
 static void copyTextToClipboard(HWND hwnd, const std::string &text) {
 #ifdef __APPLE__
-  // macOS: pbcopy puts it on the general pasteboard as text (the SWELL clipboard didn't reach other apps)
+  // macOS: pbcopy puts it on the general pasteboard as text, because SWELL's clipboard did not reach other apps. If
+  // that fails, the SWELL clipboard below is used.
   int fd[2];
   if (pipe(fd) == 0) {
     posix_spawn_file_actions_t fa;
@@ -468,8 +519,7 @@ static void copyTextToClipboard(HWND hwnd, const std::string &text) {
       int stt;
       waitpid(pid, &stt, 0);
       if (off == text.size()) return;
-    } else
-      close(fd[1]);
+    } else close(fd[1]);
   }
 #endif
   if (!OpenClipboard(hwnd)) return;
@@ -493,12 +543,15 @@ static void copyTextToClipboard(HWND hwnd, const std::string &text) {
   CloseClipboard();
 }
 
-// ---------------------------------------------------------------- choices per AAF in REAPER's settings
-// Section "olAAF.choices": "index" lists the AAFs, newest first (the last 40 are kept); each AAF's text is
-// stored escaped (no line breaks, tabs or edge spaces in an ini value) in parts of 3000 characters.
+// ---------------------------------------------------------------- Choices per AAF in REAPER's settings
+//
+// The choices made for each AAF are kept in REAPER's extension settings, section "olAAF.choices". "index" lists the
+// AAFs, newest first (the last 40 are kept); each AAF's text is stored escaped (an ini value cannot hold line breaks,
+// tabs or spaces at its edges) in parts of 3000 characters.
 static const char *kChoicesSec = "olAAF.choices";
 static const size_t kChoicesKeep = 40, kChoicesPart = 3000;
 
+// Escapes the backslash, line breaks, tabs and spaces so the text fits in an ini value.
 static std::string choicesEscape(const std::string &t) {
   std::string o;
   for (char c : t) {
@@ -512,16 +565,21 @@ static std::string choicesEscape(const std::string &t) {
   return o;
 }
 
+// Undoes choicesEscape.
 static std::string choicesUnescape(const std::string &t) {
   std::string o;
   for (size_t i = 0; i < t.size(); i++) {
-    if (t[i] != '\\' || i + 1 >= t.size()) { o += t[i]; continue; }
+    if (t[i] != '\\' || i + 1 >= t.size()) {
+      o += t[i];
+      continue;
+    }
     char n = t[++i];
     o += n == 'n' ? '\n' : n == 'r' ? '\r' : n == 't' ? '\t' : n == 's' ? ' ' : n;
   }
   return o;
 }
 
+// Returns the AAFs that have choices stored, newest first.
 static std::vector<std::string> choicesIndex() {
   std::vector<std::string> v;
   const char *idx = GetExtState(kChoicesSec, "index");
@@ -536,6 +594,7 @@ static std::vector<std::string> choicesIndex() {
   return v;
 }
 
+// Deletes the stored parts of one AAF's choices.
 static void choicesForget(const std::string &key) {
   const char *n = GetExtState(kChoicesSec, (key + ".n").c_str());
   int parts = n ? atoi(n) : 0;
@@ -543,6 +602,8 @@ static void choicesForget(const std::string &key) {
   DeleteExtState(kChoicesSec, (key + ".n").c_str(), true);
 }
 
+// Returns the choices stored for an AAF, or an empty string. `name` is the file name from choicesFileName; its part
+// before the dot is the key.
 static std::string loadChoicesSetting(const std::string &name) {
   std::string key = name.substr(0, name.find('.'));
   const char *n = GetExtState(kChoicesSec, (key + ".n").c_str());
@@ -556,6 +617,7 @@ static std::string loadChoicesSetting(const std::string &name) {
   return choicesUnescape(esc);
 }
 
+// Stores the choices for an AAF in parts, moves it to the front of the index and forgets the oldest beyond 40.
 static void saveChoicesSetting(const std::string &name, const std::string &text) {
   std::string key = name.substr(0, name.find('.'));
   choicesForget(key);
@@ -579,8 +641,8 @@ static void saveChoicesSetting(const std::string &name, const std::string &text)
   SetExtState(kChoicesSec, "index", all.c_str(), true);
 }
 
-// OLAAF up to 1.0.2 kept peaks, unpacked audio and choices in <REAPER resource folder>/OLAAF:
-// the choices move into the settings, then the folder goes
+// OLAAF up to 1.0.2 kept peaks, unpacked audio and choices in <REAPER resource folder>/OLAAF. The choices move into
+// the settings, then the folder is deleted, so nothing of OLAAF stays in REAPER's own folders.
 static void moveOldOlaafFolder() {
   std::string old = joinPath(GetResourcePath(), "OLAAF");
   if (!fileExists(old)) return;
@@ -599,6 +661,7 @@ static void moveOldOlaafFolder() {
   removeTree(old);
 }
 
+// Fills in the REAPER services the dialog needs (see DialogHost in dialog.h).
 static DialogHost makeHost() {
   DialogHost h;
   h.askText = [](const char *title, const char *caption, std::string *value) {
@@ -634,13 +697,15 @@ static DialogHost makeHost() {
   h.openUrl = [](const std::string &url) { openWebPage(url); };
   h.revealFile = [](const std::string &path) { revealInFileBrowser(path); };
   h.copyText = [](HWND hwnd, const std::string &text) { copyTextToClipboard(hwnd, text); };
-  // waveforms and embedded audio unpacked for the dialog: only in this REAPER's temp folder, deleted
-  // after the import (or when the window closes without one). Nothing goes into REAPER's own folders.
+
+  // Waveforms and embedded audio unpacked for the dialog go only into this REAPER session's temp folder and are
+  // deleted after the import (or when the window closes without one). Nothing goes into REAPER's own folders.
   PeakCache::setDiskFolder(joinPath(sessionTempFolder(), "peaks"));
   h.embeddedDir = [](const std::string &aafPath) {
     return joinPath(joinPath(sessionTempFolder(), "embedded"), embeddedCacheName(aafPath));
   };
-  // the choices per AAF live in REAPER's extension settings (reaper-extstate.ini)
+
+  // The choices per AAF live in REAPER's extension settings (reaper-extstate.ini).
   h.loadChoices = [](const std::string &name) { return loadChoicesSetting(name); };
   h.saveChoices = [](const std::string &name, const std::string &text) { saveChoicesSetting(name, text); };
   h.getSetting = [](const char *key) {
@@ -663,12 +728,15 @@ static DialogHost makeHost() {
   return h;
 }
 
-// the look chosen under the OLAAF logo (system = REAPER's colors, dark or light), and the update check
-// colors in project files the way REAPER keeps them on this system (ColorToNative)
-static uint32_t toNativeColor(uint32_t rgb) { return (uint32_t)ColorToNative((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
+// Converts a 0xRRGGBB color to the order REAPER keeps colors in on this system (ColorToNative), for the project file.
+static uint32_t toNativeColor(uint32_t rgb) {
+  return (uint32_t)ColorToNative((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+}
 
+// Sets up what every window needs before it opens: the download folder for updates, the update check (started once
+// per session) and the look chosen with a click on the OLAAF logo (system follows REAPER's colors, or dark or light).
 static void applyLook() {
-  // where a newer OLAAF is downloaded to: the folder chosen once (Downloads until then)
+  // Where a newer OLAAF is downloaded to: the folder chosen once, the Downloads folder until then.
   if (const char *d = GetExtState("olAAF", "updateDir")) setUpdateFolder(d);
   setUpdateFolderSaver([](const std::string &dir) { SetExtState("olAAF", "updateDir", dir.c_str(), true); });
   updateCheckStart(); // is there a newer OLAAF? (once per session, in the background)
@@ -677,7 +745,7 @@ static void applyLook() {
   setThemeFromReaper([](const char *key) { return GetThemeColor(key, 0); });
 }
 
-// the AAFs opened before (start window), newest first
+// Returns the AAFs opened before, newest first, for the start window.
 static std::vector<std::string> loadRecent() {
   std::vector<std::string> out;
   const char *r = GetExtState("olAAF", "recent");
@@ -693,6 +761,7 @@ static std::vector<std::string> loadRecent() {
   return out;
 }
 
+// Puts an AAF at the front of the recent list (without a second entry for it) and keeps the six newest.
 static void addRecent(const std::string &path) {
   std::vector<std::string> r = loadRecent();
   r.erase(std::remove_if(r.begin(), r.end(), [&](const std::string &p) { return lower(p) == lower(path); }), r.end());
@@ -703,8 +772,12 @@ static void addRecent(const std::string &path) {
   SetExtState("olAAF", "recent", all.c_str(), true);
 }
 
-// read the AAF (worker thread + progress window), then show the dialog, then write the media
-// step 1: read the AAF and find its media (progress window), then the remembered settings
+// An import has three steps: read the AAF (on a worker thread, with the progress window), show the dialog, then write
+// the media.
+//
+// Step 1: reads the AAF and finds its media with the progress window, then applies the remembered settings.
+// `defaultDest` receives the audio folder OLAAF picks by itself. Returns false with `err` set when the AAF cannot be
+// read or the user cancelled.
 static bool loadForImport(const std::string &aaf, ImportOptions &opt, Importer &imp, std::string &err,
                           std::string &defaultDest) {
   opt.toNative = toNativeColor; // colors in the project file in this system's order
@@ -719,18 +792,21 @@ static bool loadForImport(const std::string &aaf, ImportOptions &opt, Importer &
   }
   bool cancelled = false;
   {
-    // newest first: the first folder that has a file wins
+    // The remembered media folders, newest first: the first folder that has a file wins.
     auto remembered = loadMediaFolders();
     opt.searchFolders.insert(opt.searchFolders.end(), remembered.begin(), remembered.end());
   }
-  bool ok = runWithProgress(GetMainHwnd(), [&](const Progress &progress) {
-    progress(0.0, "Reading " + baseName(aaf));
-    if (!imp.load(aaf, opt, &err)) return false;
-    progress(0.6, "Looking for linked media");
-    imp.locateMedia(opt);
-    imp.setMergeStereo(opt.mergeStereo);
-    return true;
-  }, &cancelled);
+  bool ok = runWithProgress(
+      GetMainHwnd(),
+      [&](const Progress &progress) {
+        progress(0.0, "Reading " + baseName(aaf));
+        if (!imp.load(aaf, opt, &err)) return false;
+        progress(0.6, "Looking for linked media");
+        imp.locateMedia(opt);
+        imp.setMergeStereo(opt.mergeStereo);
+        return true;
+      },
+      &cancelled);
   if (!ok || cancelled) {
     if (cancelled) err = "Import cancelled.";
     return false;
@@ -741,16 +817,19 @@ static bool loadForImport(const std::string &aaf, ImportOptions &opt, Importer &
   return true;
 }
 
-// step 3 (after the dialog): write the media (progress window)
+// Step 3, after the dialog: writes the media with the progress window and counts the merged stereo pairs.
 static bool finishImport(Importer &imp, ImportOptions &opt, MediaReport &rep, int &merged, std::string &err) {
   merged = 0;
   for (auto &t : imp.session().tracks) merged += !t.mergedFrom.empty();
   bool cancelled = false;
-  bool ok = runWithProgress(GetMainHwnd(), [&](const Progress &progress) {
-    if (!imp.prepareMedia(opt, &rep, progress)) return false;
-    progress(1.0, "Building your Reaper session");
-    return true;
-  }, &cancelled);
+  bool ok = runWithProgress(
+      GetMainHwnd(),
+      [&](const Progress &progress) {
+        if (!imp.prepareMedia(opt, &rep, progress)) return false;
+        progress(1.0, "Building your Reaper session");
+        return true;
+      },
+      &cancelled);
   if (cancelled) {
     err = "Import cancelled. Files that were already written stay in the audio folder.";
     return false;
@@ -758,8 +837,10 @@ static bool finishImport(Importer &imp, ImportOptions &opt, MediaReport &rep, in
   return ok;
 }
 
-// ---------------------------------------------------------------- reels (several AAFs in one import)
+// ---------------------------------------------------------------- Reels (several AAFs in one import)
 
+// The AAFs of one import. The first one is the AAF the window opened with and is owned by the caller; the others are
+// read later and owned here.
 struct ReelSet {
   Importer *first = nullptr;
   ImportOptions *firstOpt = nullptr;
@@ -771,7 +852,8 @@ struct ReelSet {
   ImportOptions &opt(int i) { return i == 0 ? *firstOpt : *opts[(size_t)i - 1]; }
 };
 
-// AAFs from the file dialog, several at once (GetOpenFileName style: one path, or folder + names)
+// Asks for AAFs with the system's file dialog, several at once. Both dialogs answer GetOpenFileName style: one path,
+// or the folder followed by the names. `first` picks the title for the start window.
 static std::vector<std::string> pickAafs(HWND parent, bool first = false) {
   std::vector<std::string> out;
 #ifdef _WIN32
@@ -783,7 +865,8 @@ static std::vector<std::string> pickAafs(HWND parent, bool first = false) {
   ofn.lpstrFilter = L"AAF files (*.aaf)\0*.aaf\0All files\0*.*\0\0";
   ofn.lpstrFile = buf.data();
   ofn.nMaxFile = (DWORD)buf.size();
-  ofn.lpstrTitle = first ? L"OLAAF: choose the AAF (several reels: choose them all)" : L"OLAAF: add reels (choose one or more AAFs)";
+  ofn.lpstrTitle =
+      first ? L"OLAAF: choose the AAF (several reels: choose them all)" : L"OLAAF: add reels (choose one or more AAFs)";
   ofn.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
   if (!GetOpenFileNameW(&ofn)) return out;
   auto utf8 = [](const wchar_t *w) {
@@ -796,7 +879,8 @@ static std::vector<std::string> pickAafs(HWND parent, bool first = false) {
   for (const wchar_t *p = buf.data(); *p; p += wcslen(p) + 1) parts.push_back(utf8(p));
 #else
   (void)parent;
-  char *res = BrowseForFiles(first ? "OLAAF: choose the AAF (several reels: choose them all)" : "OLAAF: add reels (choose one or more AAFs)",
+  char *res = BrowseForFiles(first ? "OLAAF: choose the AAF (several reels: choose them all)"
+                                   : "OLAAF: add reels (choose one or more AAFs)",
                              NULL, NULL, true, "AAF files (*.aaf)\0*.aaf\0\0");
   if (!res) return out;
   std::vector<std::string> parts;
@@ -809,7 +893,8 @@ static std::vector<std::string> pickAafs(HWND parent, bool first = false) {
   return out;
 }
 
-// more AAFs into the import, each read with the progress window; returns how many were added
+// Reads more AAFs into the import, each with the progress window, with the same options as the first. AAFs already in
+// the import are skipped. Returns how many were added; `message` says what was skipped or failed.
 static int loadReelFiles(ReelSet *rs, HWND parent, const std::vector<std::string> &files, std::string *message) {
   int added = 0;
   std::vector<std::string> skipped, failed;
@@ -824,14 +909,17 @@ static int loadReelFiles(ReelSet *rs, HWND parent, const std::vector<std::string
     std::unique_ptr<ImportOptions> opt(new ImportOptions(*rs->firstOpt)); // the same options, the same offset
     std::string err;
     bool cancelled = false;
-    bool ok = runWithProgress(parent, [&](const Progress &progress) {
-      progress(0.0, "Reading " + baseName(f));
-      if (!imp->load(f, *opt, &err)) return false;
-      progress(0.6, "Looking for linked media");
-      imp->locateMedia(*opt);
-      imp->setMergeStereo(opt->mergeStereo);
-      return true;
-    }, &cancelled);
+    bool ok = runWithProgress(
+        parent,
+        [&](const Progress &progress) {
+          progress(0.0, "Reading " + baseName(f));
+          if (!imp->load(f, *opt, &err)) return false;
+          progress(0.6, "Looking for linked media");
+          imp->locateMedia(*opt);
+          imp->setMergeStereo(opt->mergeStereo);
+          return true;
+        },
+        &cancelled);
     if (cancelled) break;
     if (!ok) {
       failed.push_back(baseName(f) + (err.empty() ? std::string() : ": " + err));
@@ -842,11 +930,13 @@ static int loadReelFiles(ReelSet *rs, HWND parent, const std::vector<std::string
     added++;
   }
   message->clear();
-  if (!skipped.empty()) *message += "Already in this import: " + skipped[0] + (skipped.size() > 1 ? " and more." : ".") + " ";
+  if (!skipped.empty())
+    *message += "Already in this import: " + skipped[0] + (skipped.size() > 1 ? " and more." : ".") + " ";
   if (!failed.empty()) *message += "Not added: " + failed[0] + (failed.size() > 1 ? " (and more)." : ".");
   return added;
 }
 
+// Connects the dialog's reel functions to a reel set.
 static void attachReels(DialogHost &h, ReelSet *rs) {
   h.reelCount = [rs]() { return rs->count(); };
   h.reelAt = [rs](int i, Importer **imp, ImportOptions **opt) {
@@ -868,7 +958,8 @@ static void attachReels(DialogHost &h, ReelSet *rs) {
   h.addReels = [rs](HWND parent, std::string *message) { return loadReelFiles(rs, parent, pickAafs(parent), message); };
 }
 
-// after the dialog: every reel's media, then one session with all of them (on the first reel)
+// After the dialog: writes every reel's media, then puts all of them into one session on the first reel, each at its
+// place relative to the first AAF's start. The reports are added up.
 static bool finishReels(ReelSet &rs, MediaReport &rep, int &merged, std::string &err) {
   rep = MediaReport();
   merged = 0;
@@ -891,6 +982,7 @@ static bool finishReels(ReelSet &rs, MediaReport &rep, int &merged, std::string 
     merged += m;
     if (combine) {
       sessions.push_back(rs.imp(i).session());
+
       // relative to the first AAF's start: the project is built with its offset
       shift.push_back(rs.opt(i).tcOffset - rs.opt(0).tcOffset);
     }
@@ -902,7 +994,7 @@ static bool finishReels(ReelSet &rs, MediaReport &rep, int &merged, std::string 
   return true;
 }
 
-// all three steps with a modal dialog (File > Open project: REAPER waits for the result)
+// All three steps with a modal dialog, for File > Open project: REAPER waits for the result.
 static bool runImport(const std::string &aaf, ImportOptions &opt, Importer &imp, MediaReport &rep, int &merged,
                       std::string &err) {
   std::string defaultDest;
@@ -923,8 +1015,8 @@ static bool runImport(const std::string &aaf, ImportOptions &opt, Importer &imp,
   return finishReels(rs, rep, merged, err);
 }
 
-// "Overwrite envelopes": the AAF's volume / pan automation replaces what the existing track has over the
-// AAF's time range; outside it the track's own points stay. A track without such an envelope gets one.
+// "Overwrite envelopes": the AAF's volume or pan automation replaces what the existing track has over the AAF's time
+// range; outside it the track's own points stay. A track without such an envelope gets one.
 static void overwriteOne(MediaTrack *tr, const char *chunkName, const std::vector<GainPoint> &pts,
                          const std::string &block, double t0, double t1, bool pan) {
   if (pts.empty()) return;
@@ -933,11 +1025,13 @@ static void overwriteOne(MediaTrack *tr, const char *chunkName, const std::vecto
     DeleteEnvelopePointRange(env, t0 - 0.001, t1 + 0.001);
     int mode = GetEnvelopeScalingMode(env);
     bool noSort = true;
-    for (auto &p : pts) InsertEnvelopePoint(env, p.time, pan ? p.gain : ScaleToEnvelopeMode(mode, p.gain), 0, 0, false, &noSort);
+    for (auto &p : pts)
+      InsertEnvelopePoint(env, p.time, pan ? p.gain : ScaleToEnvelopeMode(mode, p.gain), 0, 0, false, &noSort);
     Envelope_SortPoints(env);
     return;
   }
-  // no such envelope yet: put the block into the track's state chunk
+
+  // No such envelope yet: put the block into the track's state chunk, before its items.
   std::vector<char> buf(8 << 20);
   if (!GetTrackStateChunk(tr, buf.data(), (int)buf.size(), false)) return;
   std::string c = buf.data();
@@ -948,11 +1042,15 @@ static void overwriteOne(MediaTrack *tr, const char *chunkName, const std::vecto
   SetTrackStateChunk(tr, c.c_str(), false);
 }
 
+// Overwrites both the volume and the pan automation of an existing track.
 static void overwriteEnvelopes(MediaTrack *tr, const TrackChunk &tc) {
   overwriteOne(tr, "<VOLENV2", tc.volEnv, tc.volEnvChunk, tc.rangeStart, tc.rangeEnd, false);
   overwriteOne(tr, "<PANENV2", tc.panEnv, tc.panEnvChunk, tc.rangeStart, tc.rangeEnd, true);
 }
 
+// Builds the import in the open project as one undo step: new tracks after the existing ones (inside the track
+// template's stems if one is chosen), items on existing tracks where the user matched them, then the markers.
+// Afterwards it writes the report and shows the summary.
 static void insertTracks(Importer &imp, ImportOptions &opt, const MediaReport &rep, int merged) {
   Undo_BeginBlock2(nullptr);
   PreventUIRefresh(1);
@@ -963,8 +1061,7 @@ static void insertTracks(Importer &imp, ImportOptions &opt, const MediaReport &r
     std::string err;
     if (readTrackTemplate(opt.trackTemplate, &tpl, &err))
       chunks = applyTrackTemplate(chunks, tpl, opt.folders ? imp.session().folders : std::vector<Folder>(), base);
-    else
-      ShowConsoleMsg(("OLAAF: " + err + " The AAF is imported without it.\n").c_str());
+    else ShowConsoleMsg(("OLAAF: " + err + " The AAF is imported without it.\n").c_str());
   }
   int added = 0;
   for (size_t i = 0; i < chunks.size(); i++) {
@@ -983,6 +1080,7 @@ static void insertTracks(Importer &imp, ImportOptions &opt, const MediaReport &r
         }
         continue;
       }
+
       // the track is gone (deleted while the window was open): a new track after all
     }
     InsertTrackAtIndex(base + added, false);
@@ -990,9 +1088,12 @@ static void insertTracks(Importer &imp, ImportOptions &opt, const MediaReport &r
     added++;
     if (!tr) continue;
     SetTrackStateChunk(tr, chunks[i].text.c_str(), false);
+
     // color and folder structure through the API, so they are right on every platform
     uint32_t c = chunks[i].color;
-    if (c) SetMediaTrackInfo_Value(tr, "I_CUSTOMCOLOR", (double)(ColorToNative((c >> 16) & 255, (c >> 8) & 255, c & 255) | 0x1000000));
+    if (c)
+      SetMediaTrackInfo_Value(tr, "I_CUSTOMCOLOR",
+                              (double)(ColorToNative((c >> 16) & 255, (c >> 8) & 255, c & 255) | 0x1000000));
     SetMediaTrackInfo_Value(tr, "I_FOLDERDEPTH", (double)chunks[i].folderDepth);
     if (chunks[i].videoFromFile) // a picture chosen by hand: the item as long as the file
       for (int k = 0; k < CountTrackMediaItems(tr); k++) {
@@ -1013,7 +1114,8 @@ static void insertTracks(Importer &imp, ImportOptions &opt, const MediaReport &r
     }
   PreventUIRefresh(-1);
   TrackList_AdjustWindows(false);
-  // build the waveforms right away instead of when the items are first drawn
+
+  // Build the waveforms right away instead of when the items are first drawn.
   Main_OnCommand(40047, 0); // Peaks: Build any missing peaks
   UpdateArrange();
   Undo_EndBlock2(nullptr, "OLAAF: Import AAF", -1);
@@ -1024,8 +1126,8 @@ static void insertTracks(Importer &imp, ImportOptions &opt, const MediaReport &r
   ShowMessageBox(summary(imp, r2, merged).c_str(), "OLAAF", 0);
 }
 
-// the import into the open project: the window does not block REAPER (the edit cursor can be moved,
-// the project scrolled) - the import runs when the window is closed with Build session
+// The import into the open project. The window does not block REAPER (the edit cursor can be moved, the project
+// scrolled), so everything the import needs lives here until the window is closed with Build session.
 struct PendingImport {
   ImportOptions opt;
   Importer imp;
@@ -1034,17 +1136,21 @@ struct PendingImport {
   ReelSet reels;
 };
 
+// The action "Import AAF into current project": the start window, then the AAFs are read and the import window opens
+// next to REAPER. The import runs when the window is closed with Build session; the temp folder is cleaned up either
+// way.
 static void importIntoProject() {
   if (HWND open = openDialogHwnd()) { // one at a time: the open one comes to the front
     ShowWindow(open, SW_SHOW);
     SetForegroundWindow(open);
     return;
   }
-  // the start window first: what OLAAF does, the AAFs opened before, the button to choose one
+
+  // The start window first: what OLAAF does, the AAFs opened before and the button to choose one.
   applyLook();
-  std::vector<std::string> files =
-      showStartWindow(GetMainHwnd(), loadRecent(), [](HWND parent) { return pickAafs(parent, true); },
-                      [](const char *key) { SetExtState("olAAF", "theme", key, true); });
+  std::vector<std::string> files = showStartWindow(
+      GetMainHwnd(), loadRecent(), [](HWND parent) { return pickAafs(parent, true); },
+      [](const char *key) { SetExtState("olAAF", "theme", key, true); });
   if (files.empty()) return;
   const std::string fn = files[0];
 
@@ -1084,8 +1190,13 @@ static void importIntoProject() {
   if (!h) delete p; // one is open already (brought to the front)
 }
 
+// REAPER's action hook: runs the import action and leaves every other command to REAPER.
 static bool onAction(KbdSectionInfo *sec, int command, int val, int val2, int relmode, HWND hwnd) {
-  (void)sec; (void)val; (void)val2; (void)relmode; (void)hwnd;
+  (void)sec;
+  (void)val;
+  (void)val2;
+  (void)relmode;
+  (void)hwnd;
   if (command == g_cmdImport && g_cmdImport) {
     importIntoProject();
     return true;
@@ -1122,6 +1233,7 @@ static HMENU findOrAddSubmenu(HMENU parent, const char *name) {
   return sub;
 }
 
+// Adds "Import AAF..." to Extensions > dmajorsound > OLAAF when REAPER builds its Extensions menu.
 static void menuHook(const char *menuId, void *menu, int flag) {
   if (flag != 0 || !menu || !g_cmdImport || strcmp(menuId, "Main extensions")) return;
   HMENU tool = findOrAddSubmenu(findOrAddSubmenu((HMENU)menu, "dmajorsound"), "OLAAF");
@@ -1135,12 +1247,12 @@ static void menuHook(const char *menuId, void *menu, int flag) {
   InsertMenuItem(tool, GetMenuItemCount(tool), TRUE, &mi);
 }
 
-// ---------------------------------------------------------------- project import (.aaf as project)
+// ---------------------------------------------------------------- Project import (an .aaf opened as a project)
 
-static bool wantProjectFile(const char *fn) {
-  return fn && lower(fileExt(fn)) == "aaf";
-}
+// Tells REAPER which files OLAAF opens as projects: those ending in .aaf.
+static bool wantProjectFile(const char *fn) { return fn && lower(fileExt(fn)) == "aaf"; }
 
+// Lists the file types for REAPER's Open project dialog: just AAF.
 static const char *enumFileExtensions(int i, char **desc) {
   if (i == 0) {
     if (desc) *desc = (char *)"AAF projects (OLAAF)";
@@ -1150,6 +1262,9 @@ static const char *enumFileExtensions(int i, char **desc) {
   return nullptr;
 }
 
+// Opens an AAF as a new REAPER project: runs the import with the modal dialog, then hands REAPER the project text
+// line by line. The audio goes next to the AAF unless the dialog says otherwise. Returns 0 on success and -1 when the
+// import failed or was closed.
 static int loadProject(const char *fn, ProjectStateContext *ctx) {
   ImportOptions opt;
   opt.toNative = toNativeColor;
@@ -1175,13 +1290,18 @@ static int loadProject(const char *fn, ProjectStateContext *ctx) {
   return 0;
 }
 
+// The project import registration for REAPER.
 static project_import_register_t g_projImport = {wantProjectFile, enumFileExtensions, loadProject};
 
-// ---------------------------------------------------------------- entry
+// ---------------------------------------------------------------- Entry
 
+// The keyboard hook: keys go to the import dialog first while it is open (see dialogTranslateKey).
 static int translateAccel(MSG *msg, accelerator_register_t *) { return olaaf::dialogTranslateKey(msg); }
 static accelerator_register_t g_accel = {translateAccel, true, nullptr};
 
+// REAPER calls this when it loads the extension (with `rec`) and when it quits (without). Loading checks the API,
+// cleans up what older versions and earlier sessions left behind, and registers the action, the project import, the
+// menu and the keyboard hook. Quitting deletes the session's temp folder and unregisters everything.
 extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_HINSTANCE hInstance,
                                                                  reaper_plugin_info_t *rec) {
   if (!rec) {
@@ -1199,7 +1319,8 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
   progressSetInstance((void *)hInstance);
   dialogSetInstance((void *)hInstance);
 
-  static custom_action_register_t act = {0, "DMAJORSOUND_OLAAF_IMPORT", "OLAAF: Import AAF into current project...", nullptr};
+  static custom_action_register_t act = {0, "DMAJORSOUND_OLAAF_IMPORT", "OLAAF: Import AAF into current project...",
+                                         nullptr};
   g_cmdImport = plugin_register("custom_action", &act);
   plugin_register("hookcommand2", (void *)onAction);
   plugin_register("projectimport", &g_projImport);

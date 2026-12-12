@@ -11,8 +11,11 @@
 #include "importer.h"
 
 namespace olaaf {
-// pf / ps: the project's frame rate and sample rate (0 = unknown); rppPath empty = not saved yet.
-// The report goes next to the project, else next to the audio. Returns its path ("" on failure).
-std::string writeImportReport(Session &s, const ImportOptions &opt, const MediaReport &rep, int merged, double pf, double ps,
-                              const std::string &rppPath, const char *version);
+
+// Writes the import report. pf / ps are the project's frame rate and sample rate (0 = unknown); an empty
+// rppPath means the project is not saved yet. The report goes next to the project, else next to the audio.
+// Returns its path ("" on failure).
+std::string writeImportReport(Session &s, const ImportOptions &opt, const MediaReport &rep, int merged, double pf,
+                              double ps, const std::string &rppPath, const char *version);
+
 } // namespace olaaf
