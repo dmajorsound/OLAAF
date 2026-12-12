@@ -8,7 +8,9 @@
 #pragma once
 
 namespace olaaf {
-// Face name to pass to CreateFont (registers the embedded fonts on first use;
-// falls back to the system font if that fails).
+
+// Returns the face name to pass to CreateFont, for text or (mono) for timecodes and numbers. The embedded
+// fonts are registered on first use; if that fails, a system font is returned.
 const char *uiFontFace(bool mono);
+
 } // namespace olaaf

@@ -1,9 +1,14 @@
 // OLAAF - AAF import for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
+//
+// Smooth rounded shapes and polygons (see round.h), in three versions: GDI+ on Windows, Core Graphics on macOS, and
+// SWELL's polygons as the fallback on Linux (and on macOS when no Core Graphics context is available).
 
 #ifdef _WIN32
 #include <windows.h>
 #include <algorithm>
+
+// GDI+ needs std::min / std::max in its own namespace, because windows.h's macros are switched off.
 namespace Gdiplus {
 using std::max;
 using std::min;
@@ -25,6 +30,9 @@ using std::min;
 namespace olaaf {
 
 #ifdef _WIN32
+// ---- Windows: GDI+ ----
+//
+// Starts GDI+ once for the process.
 static void gdipStart() {
   static ULONG_PTR token = 0;
   if (!token) {
@@ -32,7 +40,11 @@ static void gdipStart() {
     Gdiplus::GdiplusStartup(&token, &in, NULL);
   }
 }
+
+// Turns a GDI color into an opaque GDI+ color.
 static Gdiplus::Color gc(COLORREF c) { return Gdiplus::Color(255, GetRValue(c), GetGValue(c), GetBValue(c)); }
+
+// Adds a rounded rectangle to a path (a plain rectangle when the radius is too small to show).
 static void addRound(Gdiplus::GraphicsPath &p, float l, float t, float r, float b, float rad) {
   float d = std::min(rad * 2, std::min(r - l, b - t));
   if (d < 1) {
@@ -46,6 +58,7 @@ static void addRound(Gdiplus::GraphicsPath &p, float l, float t, float r, float 
   p.CloseFigure();
 }
 
+// Fills a rounded rectangle, anti-aliased.
 void olRoundFill(HDC dc, double l, double t, double r, double b, double rad, COLORREF c) {
   if (r <= l || b <= t) return;
   gdipStart();
@@ -58,13 +71,14 @@ void olRoundFill(HDC dc, double l, double t, double r, double b, double rad, COL
   g.FillPath(&br, &p);
 }
 
+// Paints the four corners outside a rounded rectangle in bg, then its 1 px border in line.
 void olRoundCorners(HDC dc, double l, double t, double r, double b, double rad, COLORREF bg, COLORREF line) {
   gdipStart();
   Gdiplus::Graphics g(dc);
   g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
   g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
   float L = (float)l, T = (float)t, R = (float)r, B = (float)b, d = (float)rad * 2;
-  // the four corner pieces: a square minus a quarter circle
+  // The four corner pieces: a square minus a quarter circle.
   Gdiplus::SolidBrush br(gc(bg));
   float cs[4][2] = {{L, T}, {R - (float)rad, T}, {R - (float)rad, B - (float)rad}, {L, B - (float)rad}};
   float st[4] = {180, 270, 0, 90};
@@ -80,6 +94,8 @@ void olRoundCorners(HDC dc, double l, double t, double r, double b, double rad, 
   Gdiplus::Pen pen(gc(line), 1.0f);
   g.DrawPath(&pen, &p);
 }
+
+// Fills a polygon, anti-aliased.
 void olPolyFill(HDC dc, const double *xy, int n, COLORREF c) {
   if (n < 3) return;
   gdipStart();
@@ -92,6 +108,7 @@ void olPolyFill(HDC dc, const double *xy, int n, COLORREF c) {
   g.FillPolygon(&br, p.data(), n);
 }
 
+// Draws a line through the points with round joins, anti-aliased.
 void olPolyline(HDC dc, const double *xy, int n, COLORREF c, double width) {
   if (n < 2) return;
   gdipStart();
@@ -106,9 +123,14 @@ void olPolyline(HDC dc, const double *xy, int n, COLORREF c, double width) {
 }
 #else
 #ifdef __APPLE__
-// macOS: draw with Core Graphics directly, with sub-pixel coordinates (sharp on Retina screens);
-// SWELL's DC coordinates map 1:1 to the context
+// ---- macOS: Core Graphics ----
+//
+// Draw with Core Graphics directly, with sub-pixel coordinates (sharp on Retina screens); SWELL's DC coordinates map
+// 1:1 to the context.
 static CGContextRef cgOf(HDC dc) { return (CGContextRef)SWELL_GetCtxGC(dc); }
+
+// Fills or strokes a path through n points. Returns false when the DC has no Core Graphics context, so the caller can
+// fall back to SWELL's polygons.
 static bool cgPath(HDC dc, const double *xy, int n, COLORREF c, bool fill, double width) {
   CGContextRef ctx = cgOf(dc);
   if (!ctx || n < 2) return false;
@@ -131,6 +153,8 @@ static bool cgPath(HDC dc, const double *xy, int n, COLORREF c, bool fill, doubl
   CGContextRestoreGState(ctx);
   return true;
 }
+
+// Appends the outline of a rounded rectangle as points, 11 per corner.
 static void roundPts(std::vector<double> &xy, double l, double t, double r, double b, double rad) {
   rad = std::max(0.0, std::min(rad, std::min(r - l, b - t) / 2));
   double cx[4] = {l + rad, r - rad, r - rad, l + rad}, cy[4] = {t + rad, t + rad, b - rad, b - rad};
@@ -143,7 +167,11 @@ static void roundPts(std::vector<double> &xy, double l, double t, double r, doub
     }
 }
 #endif
-// SWELL draws polygons with Core Graphics (smooth edges on macOS)
+
+// Appends a quarter circle from angle a0 (degrees) as 9 whole-pixel points.
+// ---- Fallback: SWELL polygons ----
+//
+// SWELL draws polygons with Core Graphics (smooth edges on macOS); on Linux they are plain.
 static void arc(std::vector<POINT> &pts, double cx, double cy, double rad, double a0) {
   const int n = 8;
   for (int i = 0; i <= n; i++) {
@@ -151,6 +179,8 @@ static void arc(std::vector<POINT> &pts, double cx, double cy, double rad, doubl
     pts.push_back({(LONG)std::lround(cx + rad * std::cos(a)), (LONG)std::lround(cy + rad * std::sin(a))});
   }
 }
+
+// Fills a polygon in one color (outline and inside).
 static void poly(HDC dc, std::vector<POINT> &pts, COLORREF c) {
   HPEN pen = CreatePen(PS_SOLID, 1, c);
   HBRUSH br = CreateSolidBrush(c);
@@ -162,6 +192,7 @@ static void poly(HDC dc, std::vector<POINT> &pts, COLORREF c) {
   DeleteObject(br);
 }
 
+// Fills a rounded rectangle: smooth through Core Graphics where possible, else from four arcs.
 void olRoundFill(HDC dc, double l, double t, double r, double b, double rad, COLORREF c) {
   if (r <= l || b <= t) return;
 #ifdef __APPLE__
@@ -180,6 +211,7 @@ void olRoundFill(HDC dc, double l, double t, double r, double b, double rad, COL
   poly(dc, pts, c);
 }
 
+// Paints the corners outside a rounded rectangle in bg and draws its border in line.
 void olRoundCorners(HDC dc, double l, double t, double r, double b, double rad, COLORREF bg, COLORREF line) {
 #ifdef __APPLE__
   if (cgOf(dc)) {
@@ -220,7 +252,7 @@ void olRoundCorners(HDC dc, double l, double t, double r, double b, double rad, 
     MoveToEx(dc, pts[0].x, pts[0].y, NULL);
     for (size_t k = 1; k < pts.size(); k++) LineTo(dc, pts[k].x, pts[k].y);
   }
-  // straight edges
+  // The straight edges between the corners.
   MoveToEx(dc, (int)std::lround(l + rad), (int)std::lround(t), NULL);
   LineTo(dc, (int)std::lround(r - rad), (int)std::lround(t));
   MoveToEx(dc, (int)std::lround(r - 1), (int)std::lround(t + rad), NULL);
@@ -233,6 +265,7 @@ void olRoundCorners(HDC dc, double l, double t, double r, double b, double rad, 
   DeleteObject(pen);
 }
 
+// Fills a polygon, smooth through Core Graphics where possible.
 void olPolyFill(HDC dc, const double *xy, int n, COLORREF c) {
   if (n < 3) return;
 #ifdef __APPLE__
@@ -243,6 +276,7 @@ void olPolyFill(HDC dc, const double *xy, int n, COLORREF c) {
   poly(dc, pts, c);
 }
 
+// Draws a line through the points, smooth through Core Graphics where possible.
 void olPolyline(HDC dc, const double *xy, int n, COLORREF c, double width) {
   if (n < 2) return;
 #ifdef __APPLE__
