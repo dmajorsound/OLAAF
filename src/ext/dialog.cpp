@@ -3689,8 +3689,10 @@ void paint(State *st, HDC dc) {
   paintGonio(st, g);
 }
 
-// ------------------------------------------------------------------ input
+// ---------------------------------------------------------------- Input
 
+// Returns the clickable area under device x, y, or nullptr. The last one painted is on top, so the search runs
+// backwards.
 const Hit *hitAt(State *st, int x, int y) {
   for (auto it = st->hits.rbegin(); it != st->hits.rend(); ++it) {
     POINT p = {x, y};
@@ -3699,6 +3701,7 @@ const Hit *hitAt(State *st, int x, int y) {
   return nullptr;
 }
 
+// Returns the event under device x, y inside the lanes, or nullptr.
 const ClipHit *clipAt(State *st, int x, int y) {
   POINT p = {x, y};
   if (!PtInRect(&st->lanesRc, p)) return nullptr;
@@ -3707,11 +3710,14 @@ const ClipHit *clipAt(State *st, int x, int y) {
   return nullptr;
 }
 
+// Returns the selected clip ids.
 std::vector<int> selection(State *st) { return std::vector<int>(st->sel.begin(), st->sel.end()); }
 
 void stopPlay(State *st);
 void buildRows(State *st);
 
+// Keeps the tracks, folders and selection as they are, before an edit, as an undo step (at most 100). A new edit
+// clears the redo steps.
 void pushUndo(State *st) {
   Session &s = st->imp->session();
   st->undo.push_back({s.tracks, s.folders, st->sel, st->edited});
@@ -3720,6 +3726,7 @@ void pushUndo(State *st) {
   st->freshNow = false;
 }
 
+// Undoes or redoes one edit and closes whatever was open for the edited tracks.
 void undoRedo(State *st, bool isUndo) {
   auto &from = isUndo ? st->undo : st->redo;
   auto &to = isUndo ? st->redo : st->undo;
@@ -3743,17 +3750,41 @@ void undoRedo(State *st, bool isUndo) {
   buildRows(st);
 }
 
+// True for the clicks that change the edit, so an undo step is kept before them.
 bool isEditHit(int id) {
   switch (id) {
-  case H_TRACK_CHECK: case H_PAL: case H_PAL_CUSTOM: case H_PAL_NONE: case H_FOLD_ASSIGN: case H_FOLD_NONE:
-  case H_FOLD_DELETE: case H_FOLD_NEW: case H_EV_REMOVE: case H_EV_RESTORE: case H_EV_UP: case H_EV_DOWN:
-  case H_EV_RESET: case H_EV_MUTE: case H_NEW_FOLDER: case H_TRACK_DELETE: case H_DEST_NEW: case H_DEST_MATCHALL:
-  case H_DEST_PICK: case H_EV_SWAP: case H_TRACK_SWAP: case H_RULES_SORT: case H_REMOVE_EMPTY: case H_TRACK_STEREO: case H_SORT_NOW: case H_SORT_RESET: case H_SORT_SUBS:
-    return true;
+  case H_TRACK_CHECK:
+  case H_PAL:
+  case H_PAL_CUSTOM:
+  case H_PAL_NONE:
+  case H_FOLD_ASSIGN:
+  case H_FOLD_NONE:
+  case H_FOLD_DELETE:
+  case H_FOLD_NEW:
+  case H_EV_REMOVE:
+  case H_EV_RESTORE:
+  case H_EV_UP:
+  case H_EV_DOWN:
+  case H_EV_RESET:
+  case H_EV_MUTE:
+  case H_NEW_FOLDER:
+  case H_TRACK_DELETE:
+  case H_DEST_NEW:
+  case H_DEST_MATCHALL:
+  case H_DEST_PICK:
+  case H_EV_SWAP:
+  case H_TRACK_SWAP:
+  case H_RULES_SORT:
+  case H_REMOVE_EMPTY:
+  case H_TRACK_STEREO:
+  case H_SORT_NOW:
+  case H_SORT_RESET:
+  case H_SORT_SUBS: return true;
   }
   return false;
 }
 
+// M: mutes the selected events, or unmutes them when all of them are muted.
 void toggleMute(State *st) {
   bool all = true;
   for (int id : st->sel)
@@ -3763,6 +3794,7 @@ void toggleMute(State *st) {
   if (!st->sel.empty()) st->edited = true;
 }
 
+// Delete: leaves the selected events out of the import, or brings them back when all of them are left out.
 void toggleExcluded(State *st) {
   bool anyIn = false;
   for (int id : st->sel)
@@ -3771,7 +3803,7 @@ void toggleExcluded(State *st) {
   if (!st->sel.empty()) st->edited = true;
 }
 
-// "Locate…" for one missing file: its folder is searched for the others too
+// "Locate…" for one missing file: its folder is searched for the others too.
 void locateOne(State *st, int mi) {
   Session &s = st->imp->session();
   ImportOptions &opt = *st->opt;
@@ -3787,6 +3819,7 @@ void locateOne(State *st, int mi) {
   SetTimer(st->hwnd, kPeakTimer, 150, NULL);
 }
 
+// Adds an entry (UTF-8 text) to the end of a popup menu, grayed out when not enabled.
 void menuAdd(HMENU m, int id, const std::string &text, bool enabled) {
   int pos = GetMenuItemCount(m);
 #ifdef _WIN32
@@ -3800,9 +3833,10 @@ void menuAdd(HMENU m, int id, const std::string &text, bool enabled) {
 #endif
 }
 
+// Adds a separator to the end of a popup menu.
 void menuSep(HMENU m) { InsertMenu(m, GetMenuItemCount(m), MF_BYPOSITION | MF_SEPARATOR, 0, NULL); }
 
-// left and right exchanged for every stereo event of a track (or back)
+// Left and right exchanged for every stereo event of a track (or back).
 void swapTrack(State *st, int idx) {
   Session &s = st->imp->session();
   if (idx < 0 || idx >= (int)s.tracks.size()) return;
@@ -3817,7 +3851,7 @@ void swapTrack(State *st, int idx) {
 
 void pushUndo(State *st);
 
-// L+R: combines an .L / .R pair into one stereo track, or splits it again (an undo step is pushed before)
+// L+R: combines an .L / .R pair into one stereo track, or splits it again (an undo step is pushed before).
 void toggleStereo(State *st, int idx) {
   Session &s = st->imp->session();
   {
@@ -3849,7 +3883,8 @@ bool selectedPair(State *st, int *left, int *right) {
   if (st->selTracks.size() != 2) return false;
   int a = *st->selTracks.begin(), b = *st->selTracks.rbegin();
   for (int t : {a, b})
-    if (t < 0 || t >= (int)s.tracks.size() || s.tracks[(size_t)t].channels != 1 || !s.tracks[(size_t)t].mergedFrom.empty())
+    if (t < 0 || t >= (int)s.tracks.size() || s.tracks[(size_t)t].channels != 1 ||
+        !s.tracks[(size_t)t].mergedFrom.empty())
       return false;
   int ra = -1, rb = -1; // the order on screen (folders can change it)
   for (size_t r = 0; r < st->rows.size(); r++) {
@@ -3863,7 +3898,7 @@ bool selectedPair(State *st, int *left, int *right) {
   return true;
 }
 
-// C: the two selected mono tracks become one stereo track (upper = left); a selected combined track splits again
+// C: the two selected mono tracks become one stereo track (upper = left); a selected combined track splits again.
 void combineSelected(State *st) {
   Session &s = st->imp->session();
   static std::string why;
@@ -3894,18 +3929,20 @@ void combineSelected(State *st) {
   if (st->selTracks.size() == 1) { // one track: combine with its .L / .R partner, or split a combined one
     int t = *st->selTracks.begin();
     if (t >= 0 && t < (int)s.tracks.size() &&
-        ((s.tracks[(size_t)t].channels == 2 && !s.tracks[(size_t)t].mergedFrom.empty()) || st->imp->stereoPartner(t) >= 0)) {
+        ((s.tracks[(size_t)t].channels == 2 && !s.tracks[(size_t)t].mergedFrom.empty()) ||
+         st->imp->stereoPartner(t) >= 0)) {
       pushUndo(st);
       toggleStereo(st, t);
       return;
     }
   }
-  st->tip = "Select two mono tracks (click one name, Shift-click the other), then press C to combine them into one stereo track.";
+  st->tip =
+      "Select two mono tracks (click one name, Shift-click the other), then press C to combine them into one stereo track.";
 }
 
 void startEdit(State *st, int kind, RECT r, const std::string &text, const std::string &key);
 
-// Right-click on a track name: swap left and right for the whole track, combine / split .L / .R
+// Right-click on a track name: swap left and right for the whole track, combine / split .L / .R.
 void trackMenu(State *st, POINT screen, int idx) {
   Session &s = st->imp->session();
   if (idx < 0 || idx >= (int)s.tracks.size()) return;
@@ -3922,13 +3959,19 @@ void trackMenu(State *st, POINT screen, int idx) {
   menuAdd(m, 1, tr.name, false);
   menuSep(m);
   if (stereo) menuAdd(m, 10, sw ? "Put left and right back (whole track)" : "Swap left and right (whole track)", true);
-  if (combined) menuAdd(m, 11, "Split into " + tr.mergedFrom.substr(0, tr.mergedFrom.find(" + ")) + " and " +
-                                   tr.mergedFrom.substr(tr.mergedFrom.find(" + ") + 3), true);
+  if (combined)
+    menuAdd(m, 11,
+            "Split into " + tr.mergedFrom.substr(0, tr.mergedFrom.find(" + ")) + " and " +
+                tr.mergedFrom.substr(tr.mergedFrom.find(" + ") + 3),
+            true);
   if (partner >= 0) menuAdd(m, 12, "Combine with " + s.tracks[(size_t)partner].name + " into one stereo track", true);
   int pl = -1, pr = -1;
   bool pair = st->selTracks.count(idx) && selectedPair(st, &pl, &pr);
   if (pair)
-    menuAdd(m, 14, "Combine " + s.tracks[(size_t)pl].name + " (left) and " + s.tracks[(size_t)pr].name + " (right) into stereo   C", true);
+    menuAdd(m, 14,
+            "Combine " + s.tracks[(size_t)pl].name + " (left) and " + s.tracks[(size_t)pr].name +
+                " (right) into stereo   C",
+            true);
   menuAdd(m, 13, "Rename\xe2\x80\xa6", true);
   if (!stereo && !combined && partner < 0 && !pair)
     menuAdd(m, 2, "Mono. To make it stereo: select it and its other side, then press C", false);
@@ -3976,25 +4019,28 @@ std::string clipFilePath(State *st, const Clip &c, int side, bool *found) {
   return uriToPath(md.originalUri);
 }
 
+// Returns the first selected event, or nullptr.
 const Clip *selectedClip(State *st) {
   if (st->sel.empty()) return nullptr;
   return st->imp->findClip(*st->sel.begin());
 }
 
-// Shift + F: the selected event's file in the Finder / Explorer; Shift + C: its path to the clipboard
+// Shift + F: the selected event's file in the Finder / Explorer; Shift + C: its path to the clipboard.
 void revealSelected(State *st) {
   static std::string tip;
   const Clip *c = selectedClip(st);
   bool found = false;
   std::string path = c ? clipFilePath(st, *c, 0, &found) : std::string();
-  if (!c) tip = "Select an event first: Shift + F shows its file in the " +
-                std::string(
+  if (!c)
+    tip = "Select an event first: Shift + F shows its file in the " +
+          std::string(
 #ifdef _WIN32
-                    "Explorer"
+              "Explorer"
 #else
-                    "Finder"
+              "Finder"
 #endif
-                    ) + ", Shift + C copies its path.";
+              ) +
+          ", Shift + C copies its path.";
   else if (!found) tip = "Its file is missing, so it can't be shown. Right-click the event to locate it.";
   else {
     if (st->host && st->host->revealFile) st->host->revealFile(path);
@@ -4003,6 +4049,7 @@ void revealSelected(State *st) {
   st->tip = tip.c_str();
 }
 
+// Shift + C: copies the path of the selected event's file to the clipboard.
 void copySelectedPath(State *st) {
   static std::string tip;
   const Clip *c = selectedClip(st);
@@ -4016,7 +4063,7 @@ void copySelectedPath(State *st) {
   st->tip = tip.c_str();
 }
 
-// Right-click on an event: where its file is, show it in the Finder / Explorer, copy the path
+// Right-click on an event: where its file is, show it in the Finder / Explorer, copy the path.
 void clipMenu(State *st, POINT screen, int clipId) {
   Session &s = st->imp->session();
   Clip *c = st->imp->findClip(clipId);
@@ -4078,13 +4125,12 @@ void clipMenu(State *st, POINT screen, int clipId) {
       if (st->host->copyText) st->host->copyText(st->hwnd, path);
       tipBuf = "Path copied: " + path;
       st->tip = tipBuf.c_str();
-    } else
-      locateOne(st, media[k]);
+    } else locateOne(st, media[k]);
   }
   InvalidateRect(st->hwnd, NULL, FALSE);
 }
 
-// Z: zooms to the selected events (their length fills the lanes) and puts the playhead at their start
+// Z: zooms to the selected events (their length fills the lanes) and puts the playhead at their start.
 void zoomToSelection(State *st) {
   double a = 1e300, b = -1e300;
   int firstTrack = -1;
@@ -4181,8 +4227,9 @@ bool moveBlocked(State *st, int delta, std::string *why) {
       if (st->sel.count(o.id) || o.excluded) continue;
       if (o.pos < c->pos + c->len - tol && c->pos < o.pos + o.len - tol) {
         if (why)
-          *why = "That spot on " + tt.name + " is taken by " + (o.name.empty() ? std::string("another event") : o.name) +
-                 " (" + formatTC(o.pos + tcOffset(st), s.fps) + "). Nothing moved.";
+          *why = "That spot on " + tt.name + " is taken by " +
+                 (o.name.empty() ? std::string("another event") : o.name) + " (" +
+                 formatTC(o.pos + tcOffset(st), s.fps) + "). Nothing moved.";
         return true;
       }
     }
@@ -4228,8 +4275,8 @@ int freeDelta(State *st, int delta, std::string *note) {
   return 0;
 }
 
-// moves the selection by `delta` tracks in the order the tracks are shown; below the last
-// track new tracks are added (outside any folder, so they show up at the bottom)
+// Moves the selection by `delta` tracks in the order the tracks are shown; below the last
+// track new tracks are added (outside any folder, so they show up at the bottom).
 void moveSelectionBy(State *st, int delta) {
   if (!delta || st->sel.empty()) return;
   static std::string moveNote;
@@ -4267,13 +4314,14 @@ void moveSelectionBy(State *st, int delta) {
   }
   st->edited = true;
   buildRows(st);
-  // keep the moved events in view
+
+  // Keep the moved events in view.
   int rTop = rowOfPos(st, lo + delta), rBot = rowOfPos(st, hi + delta);
   if (rBot >= st->scrollRow + kRows) st->scrollRow = rBot - kRows + 1;
   if (rTop < st->scrollRow) st->scrollRow = rTop;
 }
 
-// moves the selected tracks to `slot` (between two rows): into the folder there, in that order
+// Moves the selected tracks to `slot` (between two rows): into the folder there, in that order.
 void dropTracks(State *st, int slot) {
   Session &s = st->imp->session();
   buildRows(st);
@@ -4281,7 +4329,8 @@ void dropTracks(State *st, int slot) {
   std::vector<int> moved, rest;
   for (int t : st->order) (st->selTracks.count(t) ? moved : rest).push_back(t);
   if (moved.empty()) return;
-  // how many of the remaining tracks are shown above the slot
+
+  // How many of the remaining tracks are shown above the slot.
   size_t ins = 0;
   for (int i = 0; i < slot && i < (int)st->rows.size(); i++)
     if (st->rows[(size_t)i].kind == 0 && !st->selTracks.count(st->rows[(size_t)i].track)) ins++;
@@ -4297,9 +4346,16 @@ void dropTracks(State *st, int slot) {
   buildRows(st);
 }
 
+// Rebuilds the tracks (with `rebuild`, such as combining .L / .R pairs again) and keeps what the user chose for each
+// track by its name: on or off, color, folder and where it goes.
 void keepTrackChoices(State *st, const std::function<void()> &rebuild) {
   Session &s = st->imp->session();
-  struct Keep { std::string name, group; bool import; uint32_t color; std::string target, targetName; };
+  struct Keep {
+    std::string name, group;
+    bool import;
+    uint32_t color;
+    std::string target, targetName;
+  };
   std::vector<Keep> keep;
   for (auto &t : s.tracks) keep.push_back({t.name, t.group, t.import, t.color, t.target, t.targetName});
   rebuild();
@@ -4314,8 +4370,12 @@ void keepTrackChoices(State *st, const std::function<void()> &rebuild) {
       }
 }
 
+// The in-place text field, used for the timecode offset, folder and track names, the audio subfolder and the sorting
+// rules.
 const int IDC_TCEDIT = 1001;
 
+// Opens the text field over `r` with `text`, for one kind of value (see State::editKind); `key` says which folder or
+// rule.
 void startEdit(State *st, int kind, RECT r, const std::string &text, const std::string &key = std::string()) {
   if (!st->tcEdit) {
 #ifdef _WIN32
@@ -4340,6 +4400,8 @@ void startEdit(State *st, int kind, RECT r, const std::string &text, const std::
   InvalidateRect(st->hwnd, NULL, FALSE);
 }
 
+// Closes the text field and, with `apply`, uses what was typed for its kind of value. Values that make no sense are
+// refused with a hint.
 void endEdit(State *st, bool apply) {
   if (!st->editKind || !st->tcEdit) return;
   int kind = st->editKind;
@@ -4354,8 +4416,7 @@ void endEdit(State *st, bool apply) {
       st->tcAbs = std::fabs(d);
       st->tcMinus = d < 0;
       st->tip = nullptr;
-    } else
-      st->tip = "That is not a timecode. Use HH:MM:SS:FF or just the digits.";
+    } else st->tip = "That is not a timecode. Use HH:MM:SS:FF or just the digits.";
   }
   if (apply && (kind == 2 || kind == 4) && !v.empty()) pushUndo(st);
   if (apply && kind == 2)
@@ -4390,7 +4451,7 @@ void endEdit(State *st, bool apply) {
   InvalidateRect(st->hwnd, NULL, FALSE);
 }
 
-// the options every reel shares (not where it lands, its .L / .R setting or its picture)
+// The options every reel shares (not where it lands, its .L / .R setting or its picture).
 void copyShared(const ImportOptions &from, ImportOptions &to) {
   ImportOptions keep = to;
   to = from;
@@ -4403,7 +4464,7 @@ void copyShared(const ImportOptions &from, ImportOptions &to) {
 void restoreChoices(State *st);
 void stopPlay(State *st);
 
-// a reel shown for the first time: its whole edit in view, its last choices back
+// A reel shown for the first time: its whole edit in view, its last choices back.
 void initReelView(State *st) {
   restoreChoices(st);
   double a, b;
@@ -4422,6 +4483,8 @@ void initReelView(State *st) {
   st->freshNow = false;
 }
 
+// Shows another AAF's tab: keeps the shown one's view, undo steps and options, then shows the other one as it was
+// left (or fresh the first time).
 void switchReel(State *st, int to) {
   int n = reelCount(st);
   if (to < 0 || to >= n || to == st->reel || reelHidden(st, to)) return;
@@ -4486,7 +4549,7 @@ void switchReel(State *st, int to) {
   embedCheck(st);
 }
 
-// the last import's choices for this AAF, when it is the same edit
+// The last import's choices for this AAF, when it is the same edit.
 void restoreChoices(State *st) {
   Session &s = st->imp->session();
   st->fresh = {s.tracks, s.folders, s.video, *st->opt};
@@ -4498,7 +4561,7 @@ void restoreChoices(State *st) {
   st->merge = st->opt->mergeStereo;
 }
 
-// closes the window: modal -> EndDialog, modeless -> destroy it, then hand the result on
+// Closes the window: modal -> EndDialog, modeless -> destroy it, then hand the result on.
 void closeDialog(State *st, bool accepted) {
   st->accepted = accepted;
   st->opt->tcOffset = tcOffset(st);
@@ -4519,7 +4582,7 @@ void closeDialog(State *st, bool accepted) {
   if (cb) cb(accepted);
 }
 
-// horizontal zoom by `factor` (< 1 zooms in), keeping the time under layout x `ax` in place
+// Horizontal zoom by `factor` (< 1 zooms in), keeping the time under layout x `ax` in place.
 void zoomBy(State *st, double factor, double ax) {
   double tlw = kTlr - kTlx;
   double rel = std::max(0.0, std::min(1.0, (ax - kTlx) / tlw));
@@ -4530,14 +4593,17 @@ void zoomBy(State *st, double factor, double ax) {
   st->viewLen = len;
 }
 
+// Whether Shift, Option (Alt) or Command (Ctrl) is held down.
 bool shiftDown() { return (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0; }
-bool altDown() { return (GetAsyncKeyState(VK_MENU) & 0x8000) != 0; } // Option on macOS
+bool altDown() { return (GetAsyncKeyState(VK_MENU) & 0x8000) != 0; }     // Option on macOS
 bool ctrlDown() { return (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0; } // Cmd on macOS
 
 void stopPlay(State *st);
 void togglePlay(State *st);
 void toggleTimeline(State *st);
 
+// A click at device x, y: does what the area under the mouse stands for. Open questions take every click first,
+// popovers and panels close on a click outside them, and edits keep an undo step first.
 void click(State *st, int x, int y, bool shift) {
   Session &s = st->imp->session();
   ImportOptions &opt = *st->opt;
@@ -4555,7 +4621,8 @@ void click(State *st, int x, int y, bool shift) {
                      id == H_FOLD_NEW || id == H_FOLD_POP || id == H_FOLD_COLOR;
   bool inPal = id == H_PAL || id == H_PAL_CUSTOM || id == H_PAL_NONE || id == H_PAL_BG;
   bool palOpen = st->palTrack >= 0 || !st->palFolder.empty();
-  // a click outside a popover closes it; a click on empty space only closes it
+
+  // A click outside a popover closes it; a click on empty space only closes it.
   if (palOpen && !inPal && id != H_TRACK_COLOR && id != H_FOLD_COLOR && id != H_FROW_COLOR) {
     st->palTrack = -1;
     st->palFolder.clear();
@@ -4563,9 +4630,10 @@ void click(State *st, int x, int y, bool shift) {
     if (id == H_LANES || id == H_NONE || id == H_FOLD_POP) return;
   }
   if (isEditHit(id)) pushUndo(st);
-  bool inOpts = id == H_OPTS_BG || id == H_FADES || id == H_MERGE || id == H_MARKERS || id == H_FOLDERS || id == H_SAMPLES || id == H_GAIN_ITEMS ||
-                id == H_GAIN_TRACK || id == H_GAIN_OFF || id == H_VIDEO || id == H_VIDEO_CHOOSE || id == H_COPY_YES ||
-                id == H_COPY_NO || id == H_SUBDIR || id == H_DEST_CHOOSE || id == H_LOCATE;
+  bool inOpts = id == H_OPTS_BG || id == H_FADES || id == H_MERGE || id == H_MARKERS || id == H_FOLDERS ||
+                id == H_SAMPLES || id == H_GAIN_ITEMS || id == H_GAIN_TRACK || id == H_GAIN_OFF || id == H_VIDEO ||
+                id == H_VIDEO_CHOOSE || id == H_COPY_YES || id == H_COPY_NO || id == H_SUBDIR || id == H_DEST_CHOOSE ||
+                id == H_LOCATE;
   if (st->helpOpen && id != H_HELP_BG && id != H_HELP) { // a click anywhere else closes the help
     st->helpOpen = false;
     InvalidateRect(st->hwnd, NULL, FALSE);
@@ -4581,7 +4649,8 @@ void click(State *st, int x, int y, bool shift) {
     InvalidateRect(st->hwnd, NULL, FALSE);
     if (id == H_LANES || id == H_NONE) return;
   }
-  if (st->missingOpen && id != H_MISS_BG && id != H_MISS_PICK && id != H_MISS_OPEN && id != H_LOCATE && id != H_MISS_PAGE && id != H_MISS_CLOSE) {
+  if (st->missingOpen && id != H_MISS_BG && id != H_MISS_PICK && id != H_MISS_OPEN && id != H_LOCATE &&
+      id != H_MISS_PAGE && id != H_MISS_CLOSE) {
     st->missingOpen = false;
     InvalidateRect(st->hwnd, NULL, FALSE);
     if (id == H_LANES || id == H_NONE) return;
@@ -4591,7 +4660,8 @@ void click(State *st, int x, int y, bool shift) {
     InvalidateRect(st->hwnd, NULL, FALSE);
     if (id == H_LANES || id == H_NONE) return;
   }
-  bool inDest = id == H_DEST_NEW || id == H_DEST_MATCHALL || id == H_DEST_PICK || id == H_DEST_POP || id == H_DEST_OVERWRITE;
+  bool inDest =
+      id == H_DEST_NEW || id == H_DEST_MATCHALL || id == H_DEST_PICK || id == H_DEST_POP || id == H_DEST_OVERWRITE;
   if (st->destTrack >= 0 && !inDest && id != H_TRACK_DEST) {
     st->destTrack = -1;
     InvalidateRect(st->hwnd, NULL, FALSE);
@@ -4657,7 +4727,7 @@ void click(State *st, int x, int y, bool shift) {
   }
   case H_DEST_NEW:
   case H_DEST_PICK: {
-    // the clicked track, or every selected track when it is one of them
+    // The clicked track, or every selected track when it is one of them.
     std::set<int> which;
     if (st->selTracks.count(st->destTrack)) which = st->selTracks;
     else which.insert(st->destTrack);
@@ -4688,7 +4758,8 @@ void click(State *st, int x, int y, bool shift) {
         }
     }
     static std::string tipBuf;
-    tipBuf = n ? strprintf("%d track%s matched by name.", n, n == 1 ? "" : "s") : std::string("No track names match your project.");
+    tipBuf = n ? strprintf("%d track%s matched by name.", n, n == 1 ? "" : "s")
+               : std::string("No track names match your project.");
     st->tip = tipBuf.c_str();
     st->destTrack = -1;
     break;
@@ -4713,7 +4784,7 @@ void click(State *st, int x, int y, bool shift) {
     }
     break;
   case H_NEW_FOLDER: {
-    // a new folder, with the selected tracks in it; then type its name
+    // A new folder, with the selected tracks in it; then type its name.
     std::string key = st->imp->addFolder("New folder");
     for (int t : st->selTracks) s.tracks[(size_t)t].group = key;
     opt.folders = true;
@@ -4754,8 +4825,7 @@ void click(State *st, int x, int y, bool shift) {
     uint32_t *target = nullptr;
     if (!st->palFolder.empty()) {
       if (Folder *f = s.folder(st->palFolder)) target = &f->color;
-    } else if (st->palTrack >= 0 && st->palTrack < (int)s.tracks.size())
-      target = &s.tracks[(size_t)st->palTrack].color;
+    } else if (st->palTrack >= 0 && st->palTrack < (int)s.tracks.size()) target = &s.tracks[(size_t)st->palTrack].color;
     if (target) {
       if (id == H_PAL) *target = kPalette[h->idx];
       else if (id == H_PAL_NONE) *target = 0;
@@ -4808,25 +4878,29 @@ void click(State *st, int x, int y, bool shift) {
   case H_ZOOM_OUT: zoomBy(st, 2.0, (kTlx + kTlr) / 2); break;
   case H_MERGE:
     st->undo.clear();
-    st->redo.clear(); {
-    st->merge = !st->merge;
-    keepTrackChoices(st, [&]() { st->imp->setMergeStereo(st->merge); });
-    opt.mergeStereo = st->merge;
-    st->sel.clear();
-    st->edited = false;
-    break;
-  }
+    st->redo.clear();
+    {
+      st->merge = !st->merge;
+      keepTrackChoices(st, [&]() { st->imp->setMergeStereo(st->merge); });
+      opt.mergeStereo = st->merge;
+      st->sel.clear();
+      st->edited = false;
+      break;
+    }
   case H_FADES: opt.fades = !opt.fades; break;
   case H_GAIN: // items -> track envelope -> off -> items
     if (opt.clipGain && !opt.clipGainToTrack) opt.clipGainToTrack = true;
     else if (opt.clipGain) {
       opt.clipGain = false;
       opt.clipGainToTrack = false;
-    } else
-      opt.clipGain = true;
+    } else opt.clipGain = true;
     break;
   case H_SHOW_AUTO: opt.showAutomation = !opt.showAutomation; break;
-  case H_OPTS: st->optsOpen = !st->optsOpen; st->folderTrack = st->destTrack = st->palTrack = -1; st->palFolder.clear(); break;
+  case H_OPTS:
+    st->optsOpen = !st->optsOpen;
+    st->folderTrack = st->destTrack = st->palTrack = -1;
+    st->palFolder.clear();
+    break;
   case H_OPTS_BG: return;
   case H_THEME: st->themeMenu = !st->themeMenu; break;
   case H_THEME_BG: return;
@@ -4850,7 +4924,8 @@ void click(State *st, int x, int y, bool shift) {
     if (added > 0) {
       switchReel(st, before);
       if (st->reelMsg.empty())
-        st->reelMsg = strprintf("%d reel%s added at %s own timecode.", added, added == 1 ? "" : "s", added == 1 ? "its" : "their");
+        st->reelMsg = strprintf("%d reel%s added at %s own timecode.", added, added == 1 ? "" : "s",
+                                added == 1 ? "its" : "their");
       askAboutReels(st);
     }
     st->tip = st->reelMsg.empty() ? nullptr : st->reelMsg.c_str();
@@ -4878,7 +4953,7 @@ void click(State *st, int x, int y, bool shift) {
     }
     st->host->removeReel(i);
     st->laneShow.clear(); // the tabs after it move up
-    if (i >= 1) { // gone from the list: the ones after it move up
+    if (i >= 1) {         // gone from the list: the ones after it move up
       if (i < (int)st->reelViews.size()) st->reelViews.erase(st->reelViews.begin() + i);
       if (shownNow > i) shownNow--;
     }
@@ -4892,8 +4967,7 @@ void click(State *st, int x, int y, bool shift) {
       st->undo.clear();
       st->redo.clear();
       st->imp->setMergeStereo(st->fresh.opt.mergeStereo);
-    } else
-      pushUndo(st);
+    } else pushUndo(st);
     s.tracks = st->fresh.tracks;
     s.folders = st->fresh.folders;
     s.video = st->fresh.video;
@@ -4912,7 +4986,10 @@ void click(State *st, int x, int y, bool shift) {
                                 : "Started fresh: the AAF as it is.";
     break;
   }
-  case H_RULES: st->rulesOpen = true; st->optsOpen = false; break;
+  case H_RULES:
+    st->rulesOpen = true;
+    st->optsOpen = false;
+    break;
   case H_RULES_BG: return;
   case H_RULES_CLOSE: st->rulesOpen = false; break;
   case H_RULE_COLOR: { // the system's color picker
@@ -4927,7 +5004,8 @@ void click(State *st, int x, int y, bool shift) {
       if (f.key == rules[(size_t)i].name) f.color = rules[(size_t)i].color;
     break;
   }
-  case H_RULE_NAME: case H_RULE_WORDS: { // typed right in the field
+  case H_RULE_NAME:
+  case H_RULE_WORDS: { // typed right in the field
     std::vector<SortRule> rules = sortRules();
     int i = h ? h->idx : -1;
     if (i < 0 || i >= (int)rules.size() || !h) break;
@@ -4939,19 +5017,22 @@ void click(State *st, int x, int y, bool shift) {
     startEdit(st, id == H_RULE_WORDS ? 5 : 6, h->r, v, std::to_string(i));
     return;
   }
-  case H_RULES_RESET: saveRules(st, defaultSortRules()); st->tip = "OLAAF's own folders and words are back."; break;
+  case H_RULES_RESET:
+    saveRules(st, defaultSortRules());
+    st->tip = "OLAAF's own folders and words are back.";
+    break;
   case H_RULES_SORT:
     st->imp->assignDefaultFolders(st->opt->subFolders);
     if (!st->opt->folders) st->opt->folders = true;
     st->edited = true;
     buildRows(st);
     st->tip = st->imp->session().folders.empty() ? "The names point to one folder only: the tracks stay as they are."
-                                                  : "The tracks are sorted into the folders again.";
+                                                 : "The tracks are sorted into the folders again.";
     break;
   case H_TPL_CHOOSE: {
     std::string p;
-    if (!st->host || !st->host->pickFile || !st->host->pickFile("OLAAF: choose a track template (.RTrackTemplate)", &p) ||
-        p.empty())
+    if (!st->host || !st->host->pickFile ||
+        !st->host->pickFile("OLAAF: choose a track template (.RTrackTemplate)", &p) || p.empty())
       break;
     std::vector<olaaf::TemplateTrack> tt;
     std::string err;
@@ -4969,10 +5050,17 @@ void click(State *st, int x, int y, bool shift) {
     st->opt->trackTemplate.clear();
     if (st->host && st->host->setSetting) st->host->setSetting("template", "");
     break;
-  case H_MISS_OPEN: st->missingOpen = !st->missingOpen; st->optsOpen = false; break;
+  case H_MISS_OPEN:
+    st->missingOpen = !st->missingOpen;
+    st->optsOpen = false;
+    break;
   case H_MISS_PICK: locateOne(st, h ? h->idx : -1); break;
-  case H_HELP: st->helpOpen = !st->helpOpen; st->optsOpen = false; break;
-  case H_HELP_BG: case H_GONIO_BG: return;
+  case H_HELP:
+    st->helpOpen = !st->helpOpen;
+    st->optsOpen = false;
+    break;
+  case H_HELP_BG:
+  case H_GONIO_BG: return;
   case H_GONIO_CLOSE: st->gonioOpen = false; break;
   case H_GONIO_TOGGLE: st->gonioOpen = !st->gonioOpen; break;
   case H_TRACK_SOLO: {
@@ -5012,15 +5100,19 @@ void click(State *st, int x, int y, bool shift) {
   case H_HELP_MANUAL:
     if (st->host && st->host->openUrl) st->host->openUrl("https://dmajorsound.com/software/olaaf/manual.html");
     return;
-  case H_UPDATE:
-    updateClick(st);
-    return;
+  case H_UPDATE: updateClick(st); return;
   case H_SAMPLES:
     st->showSamples = !st->showSamples;
     if (st->host && st->host->setSetting) st->host->setSetting("samples", st->showSamples ? "1" : "0");
     break;
-  case H_GAIN_ITEMS: opt.clipGain = true; opt.clipGainToTrack = false; break;
-  case H_GAIN_TRACK: opt.clipGain = true; opt.clipGainToTrack = true; break;
+  case H_GAIN_ITEMS:
+    opt.clipGain = true;
+    opt.clipGainToTrack = false;
+    break;
+  case H_GAIN_TRACK:
+    opt.clipGain = true;
+    opt.clipGainToTrack = true;
+    break;
   case H_GAIN_OFF: opt.clipGain = false; break;
   case H_FPS_OK: st->fpsDismissed = true; break;
   case H_FPS_SHOW: st->fpsDismissed = false; break;
@@ -5039,7 +5131,8 @@ void click(State *st, int x, int y, bool shift) {
       VideoClip v;
       v.foundPath = path;
       v.name = baseName(path);
-      // the file's own timecode (MOV / MP4 timecode track, MXF) when it has one, otherwise where the AAF starts
+
+      // The file's own timecode (MOV / MP4 timecode track, MXF) when it has one, otherwise where the AAF starts.
       double tc = 0;
       bool hasTc = videoStartTimecode(path, &tc) && (tc > 0 || s.firstClip() < 1.0);
       v.pos = hasTc ? tc : s.firstClip();
@@ -5055,7 +5148,10 @@ void click(State *st, int x, int y, bool shift) {
     break;
   }
   case H_MARKERS: opt.markers = !opt.markers; break;
-  case H_FOLDERS: opt.folders = !opt.folders; st->folderTrack = -1; break;
+  case H_FOLDERS:
+    opt.folders = !opt.folders;
+    st->folderTrack = -1;
+    break;
   case H_COPY_YES: opt.copyToSubdir = true; break;
   case H_COPY_NO: opt.copyToSubdir = false; break;
   case H_SUBDIR: startEdit(st, 3, st->subRc, opt.subdir.empty() ? defaultSubdir(s) : opt.subdir); return;
@@ -5070,7 +5166,7 @@ void click(State *st, int x, int y, bool shift) {
       opt.searchFolders.insert(opt.searchFolders.begin(), p); // searched first, remembered for next time
       st->imp->locateMedia(opt);
       st->mediaRev++;
-  st->mediaRev++;
+      st->mediaRev++;
       st->peaks.start(s);
       SetTimer(st->hwnd, kPeakTimer, 150, NULL);
     }
@@ -5090,8 +5186,7 @@ void click(State *st, int x, int y, bool shift) {
       if (names.size() > 6) list += strprintf(" and %zu more", names.size() - 6);
       done = strprintf("%d empty track%s deleted: %s. Cmd/Ctrl+Z brings %s back.", n, n == 1 ? "" : "s", list.c_str(),
                        n == 1 ? "it" : "them");
-    } else
-      done = "No empty tracks: nothing was deleted.";
+    } else done = "No empty tracks: nothing was deleted.";
     st->tip = done.c_str();
     buildRows(st);
     break;
@@ -5104,10 +5199,8 @@ void click(State *st, int x, int y, bool shift) {
       st->closedFolders.clear();
       if (close)
         for (auto &f : s.folders) st->closedFolders.insert(f.key);
-    } else if (close)
-      st->closedFolders.insert(s.folders[(size_t)fi].key);
-    else
-      st->closedFolders.erase(s.folders[(size_t)fi].key);
+    } else if (close) st->closedFolders.insert(s.folders[(size_t)fi].key);
+    else st->closedFolders.erase(s.folders[(size_t)fi].key);
     buildRows(st);
     st->scrollRow = std::max(0, std::min(st->scrollRow, (int)st->rows.size() - kRows));
     break;
@@ -5118,8 +5211,9 @@ void click(State *st, int x, int y, bool shift) {
     st->closedFolders.clear();
     st->edited = true;
     buildRows(st);
-    st->tip = st->imp->session().folders.empty() ? "The names point to one folder only: the tracks stay as they are."
-                                                  : "The tracks are sorted into DX, FX, MX and BG by their names (Cmd/Ctrl+Z undoes it).";
+    st->tip = st->imp->session().folders.empty()
+                  ? "The names point to one folder only: the tracks stay as they are."
+                  : "The tracks are sorted into DX, FX, MX and BG by their names (Cmd/Ctrl+Z undoes it).";
     break;
   case H_SORT_SUBS: { // groups on / off; already sorted: sort again right away
     st->opt->subFolders = !st->opt->subFolders;
@@ -5133,7 +5227,8 @@ void click(State *st, int x, int y, bool shift) {
       for (auto &f : ss.folders) subs += !f.parent.empty();
       static std::string msg; // the tip points here
       msg = !st->opt->subFolders ? "Sub groups off: sorted into DX, FX, MX and BG only (Cmd/Ctrl+Z undoes it)."
-            : subs ? strprintf("Sorted again: %d group%s got a folder of their own (Cmd/Ctrl+Z undoes it).", subs, subs == 1 ? "" : "s")
+            : subs ? strprintf("Sorted again: %d group%s got a folder of their own (Cmd/Ctrl+Z undoes it).", subs,
+                               subs == 1 ? "" : "s")
                    : std::string("No numbered groups found (like FX A 1, FX A 2): the folders stay as they are.");
       st->tip = msg.c_str();
     } else
@@ -5150,7 +5245,11 @@ void click(State *st, int x, int y, bool shift) {
     buildRows(st);
     st->tip = "Unsorted: no folders, the tracks in the AAF's order (Cmd/Ctrl+Z brings the folders back).";
     break;
-  case H_TC_RESET: st->tcAbs = 0; st->tcMinus = false; st->tip = "Back at the AAF's own timecode."; break;
+  case H_TC_RESET:
+    st->tcAbs = 0;
+    st->tcMinus = false;
+    st->tip = "Back at the AAF's own timecode.";
+    break;
   case H_TC_PLUS: st->tcMinus = false; break;
   case H_TC_MINUS: st->tcMinus = true; break;
   case H_TC_VALUE: startEdit(st, 1, st->tcRc, formatTC(s.firstClip() + tcOffset(st), s.fps)); return;
@@ -5162,8 +5261,14 @@ void click(State *st, int x, int y, bool shift) {
     }
     break;
   }
-  case H_EV_REMOVE: st->imp->setExcluded(selection(st), true); st->edited = true; break;
-  case H_EV_RESTORE: st->imp->setExcluded(selection(st), false); st->edited = true; break;
+  case H_EV_REMOVE:
+    st->imp->setExcluded(selection(st), true);
+    st->edited = true;
+    break;
+  case H_EV_RESTORE:
+    st->imp->setExcluded(selection(st), false);
+    st->edited = true;
+    break;
   case H_EV_MUTE: toggleMute(st); break;
   case H_EV_PLAY: togglePlay(st); break;
   case H_TL_PLAY: toggleTimeline(st); break;
@@ -5176,7 +5281,8 @@ void click(State *st, int x, int y, bool shift) {
     if (was) toggleTimeline(st);
     break;
   }
-  case H_EV_UP: case H_EV_DOWN: {
+  case H_EV_UP:
+  case H_EV_DOWN: {
     int d = id == H_EV_UP ? -1 : 1;
     buildRows(st);
     if (!freeDelta(st, d, nullptr) && !st->undo.empty()) st->undo.pop_back(); // nothing changes: no undo step
@@ -5201,15 +5307,14 @@ void click(State *st, int x, int y, bool shift) {
   InvalidateRect(st->hwnd, NULL, FALSE);
 }
 
-
-// shown track position under device y (rows above / below the window clamp)
+// Shown track position under device y (rows above / below the window clamp).
 int posAtY(State *st, int y) {
   double ly = (y - st->oy) / st->scale;
   int vr = (int)std::floor((ly - kLT) / kRowH);
   return posAtRow(st, st->scrollRow + vr);
 }
 
-// keys for the open dialog: + / - zoom; arrows, M and Delete act on the selected events
+// Stops listening; the timeline playhead goes back to where it started, as in REAPER.
 void stopPlay(State *st);
 void stopPlay(State *st) {
   if ((st->playClip || st->playTL) && st->host && st->host->stopPreview) st->host->stopPreview();
@@ -5222,7 +5327,7 @@ void stopPlay(State *st) {
   if (st->hwnd && st->hwnd != (HWND)1) KillTimer(st->hwnd, kPlayTimer);
 }
 
-// listen to the timeline from the playhead: every imported event, mixed
+// Listen to the timeline from the playhead: every imported event, mixed.
 void toggleTimeline(State *st) {
   if (st->playClip || st->playTL) {
     stopPlay(st);
@@ -5236,7 +5341,7 @@ void toggleTimeline(State *st) {
   for (auto &tr : s.tracks) {
     if (!tr.import) continue;
     if (!st->solo.empty() && !st->solo.count(tr.uid)) continue; // solo
-    // the track's level and pan as they come into REAPER, with their automation
+    // The track's level and pan as they come into REAPER, with their automation.
     auto envOf = [](const std::vector<GainPoint> &env) {
       std::shared_ptr<const std::vector<std::pair<double, double>>> out;
       if (env.empty()) return out;
@@ -5281,7 +5386,8 @@ void toggleTimeline(State *st) {
   }
   if (st->playhead < 0) st->playhead = s.firstClip();
   if (evs.empty() || !st->host->playTimeline(evs, st->playhead, end)) {
-    st->tip = "Nothing to play here: the audio isn't found, or REAPER can't read it directly (it is converted on import).";
+    st->tip =
+        "Nothing to play here: the audio isn't found, or REAPER can't read it directly (it is converted on import).";
     return;
   }
   st->playTL = true;
@@ -5290,7 +5396,7 @@ void toggleTimeline(State *st) {
   SetTimer(st->hwnd, kPlayTimer, 30, NULL);
 }
 
-// listen to the selected event (both files of an L / R pair)
+// Listen to the selected event (both files of an L / R pair).
 void togglePlay(State *st) {
   if (st->playClip || st->playTL) {
     stopPlay(st);
@@ -5314,7 +5420,7 @@ void togglePlay(State *st) {
     p.gain = std::max(0.0, c->gain);
     p.side = pair ? (int)i + 1 : (c->chanMode == 3 ? 1 : c->chanMode == 4 ? 2 : 0);
     if (pair && c->swapLR) p.side = 3 - p.side;
-    if (!pair && c->swapLR) p.side = 3; // one stereo file, reversed
+    if (!pair && c->swapLR) p.side = 3;                              // one stereo file, reversed
     if (src.channel > 0 && m.channels > 1) p.chan = src.channel - 1; // one channel of the file, as the AAF says
     parts.push_back(p);
   }
@@ -5332,6 +5438,8 @@ void togglePlay(State *st) {
   SetTimer(st->hwnd, kPlayTimer, 30, NULL);
 }
 
+// Keys for the open dialog: + and - zoom; arrows, M and Delete act on the selected events, and more (see the help
+// window). Returns true when the key was used.
 bool handleKey(State *st, int vk) {
   if (!st || st->editKind) return false;
   if (vk == VK_TAB) { // the next / previous track
@@ -5371,7 +5479,8 @@ bool handleKey(State *st, int vk) {
     InvalidateRect(st->hwnd, NULL, FALSE);
     return true;
   }
-  if (vk == 'Z' && !(GetAsyncKeyState(VK_CONTROL) & 0x8000)) { // Z: the selected events fill the view, playhead at the start
+  if (vk == 'Z' &&
+      !(GetAsyncKeyState(VK_CONTROL) & 0x8000)) { // Z: the selected events fill the view, playhead at the start
     zoomToSelection(st);
     InvalidateRect(st->hwnd, NULL, FALSE);
     return true;
@@ -5440,7 +5549,8 @@ bool handleKey(State *st, int vk) {
           if (st->sel.count(c.id)) idx.insert((int)t);
       if (idx.empty() && st->mouseLX >= kL && st->mouseLX < kTlr && st->mouseLY >= kLT && st->mouseLY < kLB) {
         int ri = st->scrollRow + (int)std::floor((st->mouseLY - kLT) / kRowH);
-        if (ri >= 0 && ri < (int)st->rows.size() && st->rows[(size_t)ri].kind == 0) idx.insert(st->rows[(size_t)ri].track);
+        if (ri >= 0 && ri < (int)st->rows.size() && st->rows[(size_t)ri].kind == 0)
+          idx.insert(st->rows[(size_t)ri].track);
       }
     }
     int bit = vk == 'V' ? 1 : 2;
@@ -5450,7 +5560,8 @@ bool handleKey(State *st, int vk) {
     } else {
       bool allOn = true;
       for (int t : idx)
-        if (t >= 0 && t < (int)s.tracks.size() && !(st->laneShow[laneKey(st, s.tracks[(size_t)t].uid)] & bit)) allOn = false;
+        if (t >= 0 && t < (int)s.tracks.size() && !(st->laneShow[laneKey(st, s.tracks[(size_t)t].uid)] & bit))
+          allOn = false;
       for (int t : idx)
         if (t >= 0 && t < (int)s.tracks.size()) {
           int &m = st->laneShow[laneKey(st, s.tracks[(size_t)t].uid)];
@@ -5459,13 +5570,16 @@ bool handleKey(State *st, int vk) {
       const char *what = vk == 'V' ? "Volume (blue)" : "Pan (purple)";
       static std::string laneTip;
       laneTip = strprintf("%s %s on %s.", what, allOn ? "hidden" : "shown",
-                          all ? "every track" : idx.size() == 1 ? "this track" : "the selected tracks");
+                          all               ? "every track"
+                          : idx.size() == 1 ? "this track"
+                                            : "the selected tracks");
       st->tip = laneTip.c_str();
     }
     InvalidateRect(st->hwnd, NULL, FALSE);
     return true;
   }
-  // 1-9 on the number row (not the number pad): show that reel
+
+  // 1-9 on the number row (not the number pad): show that reel.
   if (vk >= '1' && vk <= '9' && !(GetAsyncKeyState(VK_CONTROL) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000) &&
       !(GetAsyncKeyState(VK_SHIFT) & 0x8000) && shownReels(st).size() > 1) {
     std::vector<int> sh = shownReels(st);
@@ -5475,7 +5589,8 @@ bool handleKey(State *st, int vk) {
     InvalidateRect(st->hwnd, NULL, FALSE);
     return true;
   }
-  // Shift + left / right: previous / next reel (the same on every keyboard layout)
+
+  // Shift + left / right: previous / next reel (the same on every keyboard layout).
   const bool shiftKey = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
   const bool prevReel = shiftKey && vk == VK_LEFT, nextReel = shiftKey && vk == VK_RIGHT;
   if ((prevReel || nextReel) && shownReels(st).size() > 1) {
@@ -5527,11 +5642,11 @@ bool handleKey(State *st, int vk) {
   return true;
 }
 
-State *g_open = nullptr; // the dialog that is open (for REAPER's keyboard hook)
+State *g_open = nullptr;    // the dialog that is open (for REAPER's keyboard hook)
 HWND g_startHwnd = nullptr; // the start window, while it is open
 
 // Right-click at a point of the window (client coordinates): the track menu on a track name,
-// the file menu on an event
+// the file menu on an event.
 void rightClick(State *st, POINT p) {
   if (st->drag) return;
   st->menuTick = GetTickCount();
@@ -5564,6 +5679,7 @@ void rightClick(State *st, POINT p) {
   st->menuTick = GetTickCount();
 }
 
+// The import dialog's window procedure: setup, painting, mouse, keys, timers, resizing and closing.
 INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   State *st = (State *)OL_GETUSER(hwnd);
   if (!st && msg != WM_INITDIALOG) return 0; // before set-up or after the window is gone: the default handling
@@ -5576,7 +5692,8 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #ifdef _WIN32
     st->base = st->scale = windowDpi(hwnd) / 96.0; // the monitor the window is on (sharp on every screen)
     RECT want = {0, 0, (LONG)std::lround(W * st->base), (LONG)std::lround(H * st->base)};
-    AdjustWindowRectEx(&want, (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongPtr(hwnd, GWL_EXSTYLE));
+    AdjustWindowRectEx(&want, (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE), FALSE,
+                       (DWORD)GetWindowLongPtr(hwnd, GWL_EXSTYLE));
     int w = want.right - want.left, h = want.bottom - want.top;
     RECT pr;
     HWND par = GetParent(hwnd);
@@ -5587,7 +5704,8 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     olSetText(hwnd, "OLAAF \xe2\x80\x93 AAF Import for Reaper");
     restoreChoices(st);
     st->reelViews.resize((size_t)reelCount(st));
-    // the size it had last time (whole window, as the system measures it), centered on REAPER
+
+    // The size it had last time (whole window, as the system measures it), centered on REAPER.
     if (st->host && st->host->getSetting) {
       int w = atoi(st->host->getSetting("winW").c_str()), h = atoi(st->host->getSetting("winH").c_str());
       if (w >= 400 && h >= 300 && w < 10000 && h < 10000) {
@@ -5608,9 +5726,9 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (st->host && st->host->getSetting) st->showSamples = st->host->getSetting("samples") == "1";
     st->peaks.start(st->imp->session()); // waveforms fill in as the files are read
     SetTimer(hwnd, kPeakTimer, 150, NULL);
-    embedCheck(st); // audio inside the AAF: unpack it for waveforms, or items only?
+    embedCheck(st);                                   // audio inside the AAF: unpack it for waveforms, or items only?
     if (shownReels(st).size() > 1) askAboutReels(st); // several AAFs chosen at once
-    SetTimer(hwnd, kUpdTimer, 1000, NULL); // is there a newer OLAAF?
+    SetTimer(hwnd, kUpdTimer, 1000, NULL);            // is there a newer OLAAF?
     return 0;
   }
   case WM_TIMER:
@@ -5727,11 +5845,11 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   case WM_LBUTTONDOWN: {
     POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
     if (st->reelAsk || st->embedAsk) { // a question waits for its answer: no drags, no selections underneath
-      st->drag = 0; // the buttons answer on release (click)
+      st->drag = 0;                    // the buttons answer on release (click)
       return 0;
     }
     if (st->editKind && !PtInRect(&st->editRc, p)) endEdit(st, true); // clicking elsewhere applies what was typed
-    if (!st->editKind) SetFocus(hwnd); // so the arrow keys reach the selected events
+    if (!st->editKind) SetFocus(hwnd);                                // so the arrow keys reach the selected events
     st->dragMoved = false;
     st->pressedClip = 0;
     int nrows = (int)st->rows.size();
@@ -5741,20 +5859,18 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         st->drag = 1;
         st->dragFromY = p.y;
         st->dragValue = st->scrollRow;
-      } else
-        st->scrollRow += p.y < st->vThumb.top ? -kRows : kRows;
+      } else st->scrollRow += p.y < st->vThumb.top ? -kRows : kRows;
       SetCapture(hwnd);
     } else if (PtInRect(&st->hTrack, p)) {
       if (PtInRect(&st->hThumb, p)) {
         st->drag = 2;
         st->dragFromX = p.x;
         st->dragValue = st->viewStart;
-      } else
-        st->viewStart += p.x < st->hThumb.left ? -st->viewLen * 0.9 : st->viewLen * 0.9;
+      } else st->viewStart += p.x < st->hThumb.left ? -st->viewLen * 0.9 : st->viewLen * 0.9;
       SetCapture(hwnd);
     } else if (!popOpen && hitAt(st, p.x, p.y) && hitAt(st, p.x, p.y)->id == H_TRACK_NAME) {
-      // track names: select now (or on release with a modifier) and maybe drag into a folder
-      // selected name: drag moves the selection; unselected name: drag selects a range
+      // Track names: select now (or on release with a modifier) and maybe drag into a folder
+      // selected name: drag moves the selection; unselected name: drag selects a range.
       int t = hitAt(st, p.x, p.y)->idx;
       st->nameRc = hitAt(st, p.x, p.y)->r;
       st->pressedTrack = -1;
@@ -5775,12 +5891,11 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       SetCapture(hwnd);
     } else if (!popOpen) {
       if (const ClipHit *c = clipAt(st, p.x, p.y)) {
-        // pressing an unselected event selects it, so it can be dragged right away
+        // Pressing an unselected event selects it, so it can be dragged right away.
         if (!st->sel.count(c->id) && !shiftDown()) {
           st->sel.clear();
           st->sel.insert(c->id);
-        } else
-          st->pressedClip = c->id; // shift-click or click on a selected event: decided on release
+        } else st->pressedClip = c->id; // shift-click or click on a selected event: decided on release
         int t = -1;
         st->imp->findClip(c->id, &t);
         st->dragFromPos = posOfTrack(st, t);
@@ -5809,7 +5924,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     st->drag = 0;
     st->dragMoved = false;
     if (drag == 4 || drag == 5 || drag == 6) {
-      // a double-click on a name (without moving) renames the track
+      // A double-click on a name (without moving) renames the track.
       int hitTrack = -1;
       if (const Hit *hh = hitAt(st, p.x, p.y))
         if (hh->id == H_TRACK_NAME) hitTrack = hh->idx;
@@ -5831,8 +5946,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (drag == 4 && moved && st->dropRow >= 0) {
         pushUndo(st);
         dropTracks(st, st->dropRow);
-      }
-      else if (drag != 5 && st->pressedTrack >= 0) {
+      } else if (drag != 5 && st->pressedTrack >= 0) {
         int t = st->pressedTrack;
         if (shiftDown()) { // Shift: everything from the last clicked track to this one (as shown)
           int a = posOfTrack(st, st->anchorTrack >= 0 ? st->anchorTrack : t), b = posOfTrack(st, t);
@@ -5866,8 +5980,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (moved && st->dragRows) {
         if (freeDelta(st, st->dragRows, nullptr)) pushUndo(st);
         moveSelectionBy(st, st->dragRows); // a taken spot: the next free track, the footer says so
-      }
-      else if (st->pressedClip) click(st, p.x, p.y, shiftDown());
+      } else if (st->pressedClip) click(st, p.x, p.y, shiftDown());
       bool keepTip = st->tip && strstr(st->tip, " is taken by ");
       st->dragRows = 0;
       st->dragBlocked = false;
@@ -5933,12 +6046,13 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         st->dragMouseY = my;
         st->dropRow = slotAtY(st, my);
         double ly = (my - st->oy) / st->scale;
-        if (ly < kLT + 4 && st->scrollRow > 0) st->scrollRow--;                       // scroll while dragging
+        if (ly < kLT + 4 && st->scrollRow > 0) st->scrollRow--; // scroll while dragging
         if (ly > kLB - 4 && st->scrollRow + kRows < (int)st->rows.size()) st->scrollRow++;
         std::string key = dropKey(st, st->dropRow);
         Folder *f = key.empty() ? nullptr : st->imp->session().folder(key);
         static std::string tipBuf;
-        tipBuf = f ? "Release to put the selected tracks into " + f->name + "." : std::string("Release to put the selected tracks here, outside any folder.");
+        tipBuf = f ? "Release to put the selected tracks into " + f->name + "."
+                   : std::string("Release to put the selected tracks here, outside any folder.");
         st->tip = tipBuf.c_str();
         InvalidateRect(hwnd, NULL, FALSE);
       }
@@ -5957,8 +6071,9 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           size_t w = dragTip.find(" went to ");
           if (w != std::string::npos) dragTip.replace(w, 9, " goes to ");
         }
-        st->tip = !dragTip.empty() ? dragTip.c_str()
-                                   : "Release to move the selected events to this track. Below the last track a new one is added.";
+        st->tip = !dragTip.empty()
+                      ? dragTip.c_str()
+                      : "Release to move the selected events to this track. Below the last track a new one is added.";
         InvalidateRect(hwnd, NULL, FALSE);
       }
       return 0;
@@ -5969,15 +6084,15 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     int hr = (lx >= kL && lx < kL + kHdr && !st->optsOpen) ? rowAtY(st, my) : -1;
     st->mouseLX = (mx - st->ox) / st->scale;
     st->mouseLY = (my - st->oy) / st->scale;
-    // the hint is copied: the text it points to is rebuilt with every paint (a pointer to it went stale
-    // and showed random characters in the footer)
+
+    // The hint is copied: the text it points to is rebuilt with every paint (a pointer to it went stale
+    // and showed random characters in the footer).
     bool same = tip ? (st->tip == st->tipHold.c_str() && st->tipHold == tip) : st->tip == nullptr;
     if (!same || hr != st->hoverRow) {
       if (tip) {
         st->tipHold = tip;
         st->tip = st->tipHold.c_str();
-      } else
-        st->tip = nullptr;
+      } else st->tip = nullptr;
       st->hoverRow = hr;
       st->tipVisible = false;
       KillTimer(hwnd, kTipTimer);
@@ -6048,8 +6163,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         st->folderTrack = st->palTrack = st->destTrack = -1;
         st->palFolder.clear();
         InvalidateRect(hwnd, NULL, FALSE);
-      } else
-        closeDialog(st, false);
+      } else closeDialog(st, false);
     }
     return 0;
 #ifdef _WIN32
@@ -6095,6 +6209,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 #ifdef _WIN32
+// Windows: an empty dialog template in memory, so no resource file is needed.
 struct DlgTemplate {
   DLGTEMPLATE t;
   WORD menu, cls;
