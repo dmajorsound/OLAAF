@@ -1,12 +1,16 @@
-// olAAF - AAF import for REAPER
+// OLAAF - AAF import for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The import dialog is drawn by hand (like the other dmajorsound plugins), so it looks the same
-// on macOS and Windows: square controls, explanations bottom left, light and dark mode.
+// The start window and the import dialog (see dialog.h). Both are drawn by hand, like the other dmajorsound tools, so
+// they look the same on macOS and Windows: flat controls, explanations in the footer, light and dark mode.
 //
-// Layout ("arrange view"): header with the AAF's frame rate and start, a toolbar with the import
-// switches and the timecode offset, the arrange window (folders and tracks with their names in
-// the lanes, like REAPER), a bar for the selected event and a bar for media and import.
+// Layout of the import dialog ("arrange view"): a bar on top with the AAF, where it lands in REAPER, the options and
+// the import button; the arrange window with folders and tracks (their names in the lanes, like REAPER); a bar for
+// the selected events; and the footer with the hint for what is under the mouse.
+//
+// The file is organized in sections: setup and geometry, the window's state, drawing helpers, rows, painting (top
+// bar, arrange window, panels and popovers), input (clicks, keys, menus, editing), the window procedure, the test
+// renderer, the start window and the entry points.
 
 #include <algorithm>
 #include <array>
@@ -37,24 +41,31 @@
 #include "round.h"
 #include "update.h"
 
-
+// macOS and Linux: SWELL builds the (empty) dialogs from these resources; everything in them is drawn by hand.
 #ifndef _WIN32
 #include "../../third_party/reaper-sdk/WDL/swell/swell-dlggen.h"
 #ifndef SWELL_DLG_WS_DEFAULT_SCALING
 #define SWELL_DLG_WS_DEFAULT_SCALING 0
 #endif
 #define IDD_OLAAF_IMPORT 4712
+// SWELL's resource macros are not C++ statements, so clang-format leaves this block as it is.
+// clang-format off
 SWELL_DEFINE_DIALOG_RESOURCE_BEGIN(IDD_OLAAF_IMPORT, SWELL_DLG_WS_FLIPPED | SWELL_DLG_WS_NOAUTOSIZE | SWELL_DLG_WS_OPAQUE | SWELL_DLG_WS_RESIZABLE,
                                    "OLAAF", 1180, 800, 1.0)
 BEGIN
 END
 SWELL_DEFINE_DIALOG_RESOURCE_END(IDD_OLAAF_IMPORT)
+// clang-format on
 #define IDD_OLAAF_START 4713
+// clang-format off
 SWELL_DEFINE_DIALOG_RESOURCE_BEGIN(IDD_OLAAF_START, SWELL_DLG_WS_FLIPPED | SWELL_DLG_WS_NOAUTOSIZE | SWELL_DLG_WS_OPAQUE | SWELL_DLG_WS_RESIZABLE,
                                    "OLAAF", 760, 540, 1.0)
 BEGIN
 END
 SWELL_DEFINE_DIALOG_RESOURCE_END(IDD_OLAAF_START)
+// clang-format on
+
+// The window keeps a pointer to its state in its user data: a LONG in SWELL, pointer sized on Windows.
 #define OL_GETUSER(h) GetWindowLong(h, GWL_USERDATA)
 #define OL_SETUSER(h, v) SetWindowLong(h, GWL_USERDATA, (LONG_PTR)(v))
 #else
@@ -62,12 +73,15 @@ SWELL_DEFINE_DIALOG_RESOURCE_END(IDD_OLAAF_START)
 #define OL_GETUSER(h) GetWindowLongPtr(h, GWLP_USERDATA)
 #define OL_SETUSER(h, v) SetWindowLongPtr(h, GWLP_USERDATA, (LONG_PTR)(v))
 #endif
+
+// windows.h and SWELL define min and max as macros, which would break std::min / std::max.
 #undef min
 #undef max
 
 namespace olaaf {
 
-// native folder chooser (macOS / Linux through SWELL, Windows through the shell)
+// Shows the system's folder chooser (SWELL's on macOS and Linux, the shell's on Windows). Returns false on Cancel.
+// `start` is where it opens; Windows' chooser ignores it.
 static bool pickFolder(HWND parent, const char *title, const std::string &start, std::string *out) {
 #ifdef _WIN32
   (void)start;
@@ -97,12 +111,15 @@ static bool pickFolder(HWND parent, const char *title, const std::string &start,
 #endif
 }
 
+// The extension's module handle, needed to create the windows (see dialogSetInstance in dialog.h).
 static void *g_hInst = nullptr;
 void dialogSetInstance(void *h) { g_hInst = h; }
 namespace {
 
+// Everything below is private to this file. The layout is designed at W x H layout pixels and zoomed to the window.
 const int W = 1180, H = 742;
 
+// The colors come from the shared theme (theme.h), so they follow the look picked under the OLAAF logo.
 #define kFace (theme().face)
 #define kPanel (theme().panel)
 #define kLine (theme().line)
@@ -113,15 +130,20 @@ const int W = 1180, H = 742;
 #define kBlueSoft (theme().blueSoft)
 #define kRed (theme().red)
 #ifdef _WIN32
+// The name of the system's file browser, for "Show in ..." menu entries.
 const char *const kShowIn = "Show in Explorer";
 #elif defined(__APPLE__)
 const char *const kShowIn = "Show in Finder";
 #else
 const char *const kShowIn = "Show in the file manager";
 #endif
+
+// The window's timers: waveforms arriving, playback position, the tooltip delay, the update check, the blinking
+// update dot and the download progress.
 const int kPeakTimer = 7, kPlayTimer = 8, kTipTimer = 9, kUpdTimer = 10, kBlinkTimer = 11, kDlTimer = 12;
 const COLORREF kWhiteFixed = RGB(0xff, 0xff, 0xff);
-// text on the blue accent: white in light mode, near-black on the brighter dark-mode blue
+
+// Text on the blue accent: white in light mode, near-black on the brighter dark-mode blue.
 #define kWhite (olaaf::darkTheme() ? RGB(0x12, 0x1a, 0x26) : kWhiteFixed)
 #define kWarn (olaaf::darkTheme() ? RGB(0xf0, 0xb2, 0x4a) : RGB(0xc7, 0x7c, 0x0e))
 #define kPop (olaaf::darkTheme() ? mixColor(kPanel, kInk, 0.05) : kPanel) // light: white like the window
@@ -130,38 +152,155 @@ COLORREF mixColor(COLORREF a, COLORREF b, double t);
 #define kCounterBg kPanel
 #define kCounterInk kBlue
 
+// The ten track colors offered in the color popover (0xRRGGBB).
 const uint32_t kPalette[10] = {0x5580d4, 0x1F9A8A, 0x4E8F3A, 0xB8962E, 0xD9822B,
                                0xC8423B, 0xB0457E, 0x7A5AC8, 0x6B7480, 0x2B3440};
 
+// Converts 0xRRGGBB to a Windows COLORREF.
 COLORREF rgbToRef(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 
-// ------------------------------------------------------------------ geometry (layout pixels)
-// header 0-56, toolbar 56-108, arrange window 108-633, event bar, media bar, footer
+// ---------------------------------------------------------------- Geometry (layout pixels)
+//
+// From top to bottom: the bar on top, the arrange window (ruler, lanes, horizontal scrollbar), the bar for the
+// selected events and the footer.
 const double kL = 16, kR = W - 16;
-const double kTopH = 64;                      // the bar on top
-const double kAT = kTopH + 12;                // arrange window top
-const double kHdr = 220;                      // lane header width
+const double kTopH = 64;       // the bar on top
+const double kAT = kTopH + 12; // arrange window top
+const double kHdr = 220;       // lane header width
 const double kRuler = 30, kRowH = 36, kSb = 12;
 const int kRows = 15;
-const double kLT = kAT + 1 + kRuler;          // first lane
-const double kLB = kLT + kRows * kRowH;       // below the last lane
-const double kAB = kLB + kSb + 2;             // arrange window bottom
-const double kTlx = kL + kHdr + 1;            // timeline left
-const double kTlr = kR - 1 - kSb;             // timeline right (vertical scrollbar beside it)
-const double kFootH = 28;                         // footer: hints for what is under the mouse
+const double kLT = kAT + 1 + kRuler;                // first lane
+const double kLB = kLT + kRows * kRowH;             // below the last lane
+const double kAB = kLB + kSb + 2;                   // arrange window bottom
+const double kTlx = kL + kHdr + 1;                  // timeline left
+const double kTlr = kR - 1 - kSb;                   // timeline right (vertical scrollbar beside it)
+const double kFootH = 28;                           // footer: hints for what is under the mouse
 const double kEvT = kAB + 4, kEvB = H - kFootH - 2; // the bar under the arrange view
 
+// What a clickable area does. Painting registers every area with its id (and an index, such as the track) in
+// State::hits, and a click looks up the area under the mouse.
 enum HitId {
-  H_NONE, H_THEME, H_VIDEO, H_MARKERS, H_FOLDERS, H_ZOOM_FIT, H_TRACK_CHECK, H_TRACK_COLOR,
-  H_ZOOM_IN, H_ZOOM_OUT, H_MERGE, H_FADES, H_GAIN, H_COPY_YES, H_COPY_NO, H_SUBDIR, H_DEST_CHOOSE, H_LOCATE,
-  H_CANCEL, H_IMPORT, H_TC_PLUS, H_TC_MINUS, H_TC_VALUE, H_TC_CURSOR, H_PAL, H_PAL_CUSTOM, H_PAL_NONE,
-  H_LANES, H_TRACK_NAME, H_FOLD_ASSIGN, H_FOLD_NONE, H_FOLD_RENAME, H_FOLD_DELETE, H_FOLD_NEW, H_FOLD_POP,
-  H_FOLD_COLOR, H_PAL_BG, H_FROW_RENAME, H_FROW_COLOR, H_EV_REMOVE, H_EV_RESTORE, H_EV_UP, H_EV_DOWN,
-  H_EV_AUTOMATION, H_EV_RESET, H_EV_MUTE, H_NEW_FOLDER, H_TRACK_FOLDERMENU, H_TRACK_DELETE, H_VIDEO_CHOOSE, H_SHOW_AUTO, H_TRACK_DEST, H_DEST_NEW, H_DEST_MATCHALL, H_DEST_PICK, H_DEST_POP, H_DEST_OVERWRITE,
-  H_OPTS, H_OPTS_BG, H_GAIN_ITEMS, H_GAIN_TRACK, H_GAIN_OFF, H_FPS_OK, H_FPS_SHOW, H_EV_PLAY, H_TL_PLAY, H_RULER, H_HELP, H_HELP_CLOSE, H_HELP_BG, H_UPDATE, H_EV_SWAP, H_TRACK_SWAP, H_GONIO_CLOSE, H_GONIO_BG, H_GONIO_TOGGLE, H_TRACK_SOLO, H_SAMPLES, H_MISS_OPEN, H_MISS_BG, H_MISS_PICK, H_THEME_PICK, H_THEME_BG, H_RULES, H_RULES_BG, H_RULE_COLOR, H_RULE_NAME, H_RULE_WORDS, H_RULES_SORT, H_RULES_RESET, H_TPL_CHOOSE, H_TPL_CLEAR, H_RULES_CLOSE, H_FRESH, H_REEL, H_REEL_ADD, H_REEL_REMOVE, H_MISS_PAGE, H_MISS_CLOSE, H_TC_RESET, H_REMOVE_EMPTY, H_TRACK_STEREO, H_FOLD_TOGGLE, H_SORT_NOW, H_REEL_SHARE, H_REEL_OWN, H_REEL_ASK_BG, H_REEL_MODE, H_SORT_RESET, H_EMBED_LOAD, H_EMBED_SKIP, H_EMBED_BG, H_SORT_SUBS, H_HELP_MANUAL,
-  H_START_PICK, H_START_RECENT, H_START_CANCEL, H_START_FMT
+  H_NONE,
+  H_THEME,
+  H_VIDEO,
+  H_MARKERS,
+  H_FOLDERS,
+  H_ZOOM_FIT,
+  H_TRACK_CHECK,
+  H_TRACK_COLOR,
+  H_ZOOM_IN,
+  H_ZOOM_OUT,
+  H_MERGE,
+  H_FADES,
+  H_GAIN,
+  H_COPY_YES,
+  H_COPY_NO,
+  H_SUBDIR,
+  H_DEST_CHOOSE,
+  H_LOCATE,
+  H_CANCEL,
+  H_IMPORT,
+  H_TC_PLUS,
+  H_TC_MINUS,
+  H_TC_VALUE,
+  H_TC_CURSOR,
+  H_PAL,
+  H_PAL_CUSTOM,
+  H_PAL_NONE,
+  H_LANES,
+  H_TRACK_NAME,
+  H_FOLD_ASSIGN,
+  H_FOLD_NONE,
+  H_FOLD_RENAME,
+  H_FOLD_DELETE,
+  H_FOLD_NEW,
+  H_FOLD_POP,
+  H_FOLD_COLOR,
+  H_PAL_BG,
+  H_FROW_RENAME,
+  H_FROW_COLOR,
+  H_EV_REMOVE,
+  H_EV_RESTORE,
+  H_EV_UP,
+  H_EV_DOWN,
+  H_EV_AUTOMATION,
+  H_EV_RESET,
+  H_EV_MUTE,
+  H_NEW_FOLDER,
+  H_TRACK_FOLDERMENU,
+  H_TRACK_DELETE,
+  H_VIDEO_CHOOSE,
+  H_SHOW_AUTO,
+  H_TRACK_DEST,
+  H_DEST_NEW,
+  H_DEST_MATCHALL,
+  H_DEST_PICK,
+  H_DEST_POP,
+  H_DEST_OVERWRITE,
+  H_OPTS,
+  H_OPTS_BG,
+  H_GAIN_ITEMS,
+  H_GAIN_TRACK,
+  H_GAIN_OFF,
+  H_FPS_OK,
+  H_FPS_SHOW,
+  H_EV_PLAY,
+  H_TL_PLAY,
+  H_RULER,
+  H_HELP,
+  H_HELP_CLOSE,
+  H_HELP_BG,
+  H_UPDATE,
+  H_EV_SWAP,
+  H_TRACK_SWAP,
+  H_GONIO_CLOSE,
+  H_GONIO_BG,
+  H_GONIO_TOGGLE,
+  H_TRACK_SOLO,
+  H_SAMPLES,
+  H_MISS_OPEN,
+  H_MISS_BG,
+  H_MISS_PICK,
+  H_THEME_PICK,
+  H_THEME_BG,
+  H_RULES,
+  H_RULES_BG,
+  H_RULE_COLOR,
+  H_RULE_NAME,
+  H_RULE_WORDS,
+  H_RULES_SORT,
+  H_RULES_RESET,
+  H_TPL_CHOOSE,
+  H_TPL_CLEAR,
+  H_RULES_CLOSE,
+  H_FRESH,
+  H_REEL,
+  H_REEL_ADD,
+  H_REEL_REMOVE,
+  H_MISS_PAGE,
+  H_MISS_CLOSE,
+  H_TC_RESET,
+  H_REMOVE_EMPTY,
+  H_TRACK_STEREO,
+  H_FOLD_TOGGLE,
+  H_SORT_NOW,
+  H_REEL_SHARE,
+  H_REEL_OWN,
+  H_REEL_ASK_BG,
+  H_REEL_MODE,
+  H_SORT_RESET,
+  H_EMBED_LOAD,
+  H_EMBED_SKIP,
+  H_EMBED_BG,
+  H_SORT_SUBS,
+  H_HELP_MANUAL,
+  H_START_PICK,
+  H_START_RECENT,
+  H_START_CANCEL,
+  H_START_FMT
 };
 
+// A clickable area in device pixels, with its id, its index and the hint shown in the footer.
 struct Hit {
   RECT r;
   int id;
@@ -169,40 +308,43 @@ struct Hit {
   const char *tip;
 };
 
+// An event's area in device pixels and its clip id, for clicks on events.
 struct ClipHit {
   RECT r;
   int id;
 };
 
-// one line in the arrange window: a folder, a track, or the "new track" drop line
+// One line in the arrange window: a folder, a track, or the "new track" drop line.
 struct Row {
-  int kind;            // 0 track, 1 folder, 2 drop line
+  int kind; // 0 track, 1 folder, 2 drop line
   int track = -1;
   std::string folder;
 };
 
-// the start window: what it offers, and what was picked
+// The start window: what it offers, and what was picked.
 struct StartData {
-  std::vector<std::string> recent;                              // AAFs opened before, newest first
-  std::function<std::vector<std::string>(HWND parent)> pick;    // the file chooser (several at once)
+  std::vector<std::string> recent;                           // AAFs opened before, newest first
+  std::function<std::vector<std::string>(HWND parent)> pick; // the file chooser (several at once)
   std::vector<std::string> result;
   std::function<void(const char *key)> saveTheme; // keeps the look picked here ("system", "dark", "light")
 };
 
+// Everything one window knows: the AAF being imported and its options, the layout, what is selected, dragged, open or
+// playing, and the fonts. One State per window (the import dialog or the start window).
 struct State {
-  PeakCache peaks;         // waveform overviews, read in the background
-  int peakSeen = -1;       // peaks.version() at the last paint
+  PeakCache peaks;   // waveform overviews, read in the background
+  int peakSeen = -1; // peaks.version() at the last paint
   Importer *imp = nullptr;
   ImportOptions *opt = nullptr;
   const DialogHost *host = nullptr;
   HWND hwnd = nullptr;
-  double scale = 1.0;      // device pixels per layout pixel (DPI x window zoom)
-  double base = 1.0;       // DPI scale (Windows), 1 on macOS
-  double ox = 0, oy = 0;   // layout origin in the window (centered)
+  double scale = 1.0;    // device pixels per layout pixel (DPI x window zoom)
+  double base = 1.0;     // DPI scale (Windows), 1 on macOS
+  double ox = 0, oy = 0; // layout origin in the window (centered)
   std::vector<Hit> hits;
   std::vector<ClipHit> clipHits;
-  std::vector<Row> rows;   // what the arrange window shows, top to bottom
-  std::vector<int> order;  // track indices in the order they are shown
+  std::vector<Row> rows;  // what the arrange window shows, top to bottom
+  std::vector<int> order; // track indices in the order they are shown
   const char *tip = nullptr;
   int scrollRow = 0;
   double viewStart = 0, viewLen = 60;
@@ -210,40 +352,42 @@ struct State {
   double tcAbs = 0;
   RECT vTrack{}, vThumb{}, hTrack{}, hThumb{}, lanesRc{};
   double rangeA = 0, rangeB = 1;
-  int drag = 0;            // 1 vertical thumb, 2 horizontal thumb, 3 events
+  int drag = 0; // 1 vertical thumb, 2 horizontal thumb, 3 events
   int dragFromX = 0, dragFromY = 0;
   double dragValue = 0;
   bool dragMoved = false;
-  int dragRows = 0;        // tracks the events are being dragged by (in shown order)
+  int dragRows = 0;         // tracks the events are being dragged by (in shown order)
   bool dragBlocked = false; // ... onto a spot another event holds, with no free track beyond
   int dragEff = 0;          // where they really go (the next free track when the spot is taken)
-  int dragFromPos = 0;     // shown position of the track the drag started on
+  int dragFromPos = 0;      // shown position of the track the drag started on
   int pressedClip = 0;
   std::set<int> selTracks; // tracks selected by their names (to drag them into a folder)
   int pressedTrack = -1;
-  int anchorTrack = -1;    // Shift-click selects from here to the clicked track
-  int dropRow = -1;        // slot (line above that row) the selected tracks would be dropped at
+  int anchorTrack = -1; // Shift-click selects from here to the clicked track
+  int dropRow = -1;     // slot (line above that row) the selected tracks would be dropped at
   int dragMouseY = 0;
-  int rangeFromRow = -1;   // dragging over names selects from this row
+  int rangeFromRow = -1;      // dragging over names selects from this row
   unsigned lastNameClick = 0; // double-click on a track name renames it
   int lastNameTrack = -1;
   RECT nameRc{};
-  std::set<int> sel;       // selected clip ids
+  std::set<int> sel; // selected clip ids
   bool moveAutomation = true;
   bool edited = false;
   bool merge = true;
   bool accepted = false;
-  bool modeless = false;                 // REAPER stays usable while the window is open
-  bool optsOpen = false;                 // the Options panel
-  struct { double l, t, r, b; } optsBtn{0, 0, 0, 0};
-  bool fpsDismissed = false;             // the frame rate warning was closed
-  // audio inside the AAF: asked once per AAF whether to unpack it now (waveforms, listening) or show the items only
-  // which media files exist (mediaThere)
+  bool modeless = false; // REAPER stays usable while the window is open
+  bool optsOpen = false; // the Options panel
+  struct {
+    double l, t, r, b;
+  } optsBtn{0, 0, 0, 0};
+  bool fpsDismissed = false; // the frame rate warning was closed
+  // Audio inside the AAF: asked once per AAF whether to unpack it now (waveforms, listening) or show the items only
+  // which media files exist (mediaThere).
   Importer *exImp = nullptr;
   int exRev = -1, mediaRev = 0;
   long long exTick = 0;
   std::vector<char> ex;
-  StartData *start = nullptr;            // the start window (no AAF yet)
+  StartData *start = nullptr; // the start window (no AAF yet)
   int startHover = -1;
   bool embedAsk = false;
   std::set<Importer *> embedAsked;
@@ -259,28 +403,29 @@ struct State {
   };
   std::unique_ptr<EmbedJob> embedJob;
   std::vector<std::pair<Importer *, std::string>> embedQueue; // AAFs waiting their turn
-  bool reelAsk = false;                  // after adding AAFs: same tracks or their own tracks?
-  bool reelAskRelated = false;           // ... they look like one film (numbered reels / same track layout)
+  bool reelAsk = false;                                       // after adding AAFs: same tracks or their own tracks?
+  bool reelAskRelated = false; // ... they look like one film (numbered reels / same track layout)
   std::string reelAskWhy, reelAskNames;
-  int hoverRow = -1;                     // row under the mouse (its track icons show)
-  int playClip = 0;                      // the event being listened to (0 = none)
-  double playPos = -1;                   // seconds into it
-  bool playTL = false;                   // listening to the whole timeline
-  double playhead = -1;                  // timeline seconds (AAF time); -1 = where the AAF starts
-  double playFrom = 0;                   // where timeline playback started (stop goes back there)
-  bool helpOpen = false;                 // the help and shortcut window
-  bool tipVisible = false;               // the tooltip shows after a short hover
-  std::string tipHold;                   // the hovered hint, copied (st->tip points here then)
-  std::vector<std::string> stereoTips;   // the L+R button's hint per track
-  std::map<long long, int> laneShow;     // reel + track uid (laneKey) -> automation shown: 1 volume (V), 2 pan (P)
-  unsigned menuTick = 0;                 // when a right-click menu last opened
-  double mouseLX = -1, mouseLY = -1;     // mouse, in layout units
-  std::string updTag, updUrl;            // a newer OLAAF on GitHub
-  bool blinkOn = true;                   // the update dot blinks
+  int hoverRow = -1;                   // row under the mouse (its track icons show)
+  int playClip = 0;                    // the event being listened to (0 = none)
+  double playPos = -1;                 // seconds into it
+  bool playTL = false;                 // listening to the whole timeline
+  double playhead = -1;                // timeline seconds (AAF time); -1 = where the AAF starts
+  double playFrom = 0;                 // where timeline playback started (stop goes back there)
+  bool helpOpen = false;               // the help and shortcut window
+  bool tipVisible = false;             // the tooltip shows after a short hover
+  std::string tipHold;                 // the hovered hint, copied (st->tip points here then)
+  std::vector<std::string> stereoTips; // the L+R button's hint per track
+  std::map<long long, int> laneShow;   // reel + track uid (laneKey) -> automation shown: 1 volume (V), 2 pan (P)
+  unsigned menuTick = 0;               // when a right-click menu last opened
+  double mouseLX = -1, mouseLY = -1;   // mouse, in layout units
+  std::string updTag, updUrl;          // a newer OLAAF on GitHub
+  bool blinkOn = true;                 // the update dot blinks
   int updPollsStart = 0;
   int updPolls = 0;
-  // the stereo meter while a stereo event plays
-  // undo / redo of the edits made here (tracks, folders and the selection as they were)
+
+  // The stereo meter while a stereo event plays
+  // undo / redo of the edits made here (tracks, folders and the selection as they were).
   struct Snap {
     std::vector<Track> tracks;
     std::vector<Folder> folders;
@@ -288,20 +433,26 @@ struct State {
     bool edited;
   };
   std::vector<Snap> undo, redo;
-  // drag to select events
+
+  // Drag to select events.
   bool marquee = false;
   double mqX0 = 0, mqY0 = 0, mqX1 = 0, mqY1 = 0; // device pixels
-  std::set<int> mqBase;                  // the selection before (Shift adds)
-  bool showSamples = false;              // positions also in samples
-  bool missingOpen = false;              // the list of missing media
-  int missScroll = 0;                    // ... scrolled by this many files
-  bool rulesOpen = false;                // the folder sorting rules and the track template
-  std::set<std::string> closedFolders;   // folders shown closed in the track list (their tracks still import)
-  bool choicesBack = false;              // the last import's choices for this AAF were put back
-  bool freshNow = false;                 // "Start fresh" was the last step (nothing to go back to)
-  struct Fresh { std::vector<Track> tracks; std::vector<Folder> folders; std::vector<VideoClip> video; ImportOptions opt; };
-  Fresh fresh;                           // how it was before, for "Start fresh"
-  // reels: what each AAF tab had when another one was shown
+  std::set<int> mqBase;                          // the selection before (Shift adds)
+  bool showSamples = false;                      // positions also in samples
+  bool missingOpen = false;                      // the list of missing media
+  int missScroll = 0;                            // ... scrolled by this many files
+  bool rulesOpen = false;                        // the folder sorting rules and the track template
+  std::set<std::string> closedFolders;           // folders shown closed in the track list (their tracks still import)
+  bool choicesBack = false;                      // the last import's choices for this AAF were put back
+  bool freshNow = false;                         // "Start fresh" was the last step (nothing to go back to)
+  struct Fresh {
+    std::vector<Track> tracks;
+    std::vector<Folder> folders;
+    std::vector<VideoClip> video;
+    ImportOptions opt;
+  };
+  Fresh fresh; // how it was before, for "Start fresh"
+  // Reels: what each AAF tab had when another one was shown.
   struct ReelView {
     bool inited = false;
     int scrollRow = 0;
@@ -312,51 +463,55 @@ struct State {
     Fresh fresh;
   };
   std::vector<ReelView> reelViews;
-  int reel = 0;                          // the AAF shown
+  int reel = 0; // the AAF shown
   std::string reelMsg;
-  std::string tplLoaded;                 // the template the list below is from
+  std::string tplLoaded; // the template the list below is from
   std::vector<olaaf::TemplateTrack> tplTracks;
-  bool themeMenu = false;                // the look menu in the footer
-  std::vector<std::string> nameTips;     // per track: the full name (for the footer) when it is shortened
-  std::string headTip;                   // everything about the AAF, for the footer
+  bool themeMenu = false;            // the look menu in the footer
+  std::vector<std::string> nameTips; // per track: the full name (for the footer) when it is shortened
+  std::string headTip;               // everything about the AAF, for the footer
   double missingX = 0;
-  std::set<int> solo;                   // soloed tracks (uid): only these play; listening only, not the import
-  bool gonioOpen = false;               // the stereo meter is wanted (shows while a stereo event is selected)
-  PcmReader rdL, rdR;                    // the files the meter reads (one stereo file: both the same)
+  std::set<int> solo;     // soloed tracks (uid): only these play; listening only, not the import
+  bool gonioOpen = false; // the stereo meter is wanted (shows while a stereo event is selected)
+  PcmReader rdL, rdR;     // the files the meter reads (one stereo file: both the same)
   int rdChL = 0, rdChR = 1;
   bool rdSwap = false;
-  double rdOffset = 0;                   // file time where the event starts
-  double corr = 0;                       // smoothed correlation
+  double rdOffset = 0;                        // file time where the event starts
+  double corr = 0;                            // smoothed correlation
   std::vector<std::pair<float, float>> gonio; // the latest points (L, R)
-  std::function<void(bool)> onClose;     // modeless: called after the window is gone
-  // popovers
-  int palTrack = -1;       // color popover for this track ...
-  std::string palFolder;   // ... or for this folder
+  std::function<void(bool)> onClose;          // modeless: called after the window is gone
+  // Popovers
+  int palTrack = -1;     // color popover for this track ...
+  std::string palFolder; // ... or for this folder
   double palX = 0, palY = 0, palY0 = 0;
-  int folderTrack = -1;    // folder popover for this track
-  int destTrack = -1;      // "put on" popover for this track (an existing REAPER track or a new one)
+  int folderTrack = -1; // folder popover for this track
+  int destTrack = -1;   // "put on" popover for this track (an existing REAPER track or a new one)
   double dpX = 0, dpY = 0, dpY0 = 0;
   int destScroll = 0;
   std::vector<std::pair<std::string, std::string>> projTracks; // GUID, name - read when the popover opens
   double fpX = 0, fpY = 0, fpY0 = 0;
-  // in-place text editor
+
+  // In-place text editor
   HWND tcEdit = nullptr;
-  int editKind = 0;        // 0 none, 1 timecode offset, 2 folder name, 3 audio subfolder, 4 track name
+  int editKind = 0; // 0 none, 1 timecode offset, 2 folder name, 3 audio subfolder, 4 track name
   int editTrack = -1;
   std::string editKey;
   RECT tcRc{}, subRc{}, editRc{};
   HBRUSH editBrush = nullptr;
   HFONT fTheme = nullptr, fCheck = nullptr, fClip = nullptr, fTitle = nullptr, fTitleThin = nullptr, fTag = nullptr,
         fBody = nullptr, fBold = nullptr, fSmall = nullptr, fSec = nullptr, fMono = nullptr, fMonoBig = nullptr,
-        fMonoSmall = nullptr, fHead = nullptr, fWord = nullptr, fKey = nullptr, fName = nullptr, fTiny = nullptr, fMicro = nullptr, fHero = nullptr;
+        fMonoSmall = nullptr, fHead = nullptr, fWord = nullptr, fKey = nullptr, fName = nullptr, fTiny = nullptr,
+        fMicro = nullptr, fHero = nullptr;
 };
 
+// Creates the UI font (Mulish, or Red Hat Mono with `mono`; both embedded) at a layout size, scaled for the window.
 HFONT makeFont(double px, bool bold, double scale, bool mono = false) {
   const char *face = uiFontFace(mono); // Mulish / Red Hat Mono, embedded
   return CreateFont(-(int)std::lround(px * scale), 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
                     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH, face);
 }
 
+// Creates all the window's fonts for the current scale.
 void makeFonts(State *st) {
   double s = st->scale;
   st->fTheme = makeFont(13, false, s);
@@ -381,9 +536,11 @@ void makeFonts(State *st) {
   st->fMicro = makeFont(8.5, false, s);
 }
 
+// Deletes the window's fonts.
 void freeFonts(State *st) {
-  HFONT *fs[] = {&st->fTheme, &st->fCheck, &st->fClip, &st->fTitle, &st->fTitleThin, &st->fTag, &st->fBody,
-                 &st->fBold, &st->fSmall, &st->fSec, &st->fMono, &st->fMonoBig, &st->fMonoSmall, &st->fHead, &st->fWord, &st->fKey, &st->fName, &st->fTiny, &st->fMicro, &st->fHero};
+  HFONT *fs[] = {&st->fTheme, &st->fCheck, &st->fClip, &st->fTitle, &st->fTitleThin, &st->fTag,       &st->fBody,
+                 &st->fBold,  &st->fSmall, &st->fSec,  &st->fMono,  &st->fMonoBig,   &st->fMonoSmall, &st->fHead,
+                 &st->fWord,  &st->fKey,   &st->fName, &st->fTiny,  &st->fMicro,     &st->fHero};
   for (HFONT *f : fs) {
     if (*f) DeleteObject(*f);
     *f = nullptr;
@@ -393,7 +550,7 @@ void freeFonts(State *st) {
 // The layout is drawn at a fixed size (W x H) and zoomed to the window: everything, type included,
 // grows with the window. The zoomed layout is centered in the window.
 #ifdef _WIN32
-// DPI of the monitor the window is on (Windows 10 1607+), else the system DPI
+// Returns the DPI of the monitor the window is on (Windows 10 1607 and later), else the system DPI.
 static UINT windowDpi(HWND h) {
   typedef UINT(WINAPI * GetDpiForWindowFn)(HWND);
   static GetDpiForWindowFn fn = (GetDpiForWindowFn)GetProcAddress(GetModuleHandleA("user32.dll"), "GetDpiForWindow");
@@ -407,6 +564,8 @@ static UINT windowDpi(HWND h) {
 }
 #endif
 
+// Works out the zoom and the centered origin for the window's current size, and makes new fonts when the scale
+// changed.
 void relayout(State *st) {
   RECT cr;
   GetClientRect(st->hwnd, &cr);
@@ -425,20 +584,28 @@ void relayout(State *st) {
 
 static const double kPi = 3.14159265358979323846;
 
+// Drawing in layout pixels: every call scales by `s` and shifts by the origin, so the painting code never deals with
+// device pixels.
 struct Gfx {
   HDC dc;
   double s;
   double ox = 0, oy = 0;
   int S(double v) const { return (int)std::lround(v * s); } // a length
+
+  // A position on x or y, and a rectangle, in device pixels.
   int X(double v) const { return (int)std::lround(v * s + ox); }
   int Y(double v) const { return (int)std::lround(v * s + oy); }
   RECT R(double l, double t, double r, double b) const { return {(LONG)X(l), (LONG)Y(t), (LONG)X(r), (LONG)Y(b)}; }
+
+  // Fills a rectangle.
   void fill(double l, double t, double r, double b, COLORREF c) const {
     RECT rc = R(l, t, r, b);
     HBRUSH br = CreateSolidBrush(c);
     FillRect(dc, &rc, br);
     DeleteObject(br);
   }
+
+  // Draws a rectangle with a 1 px border.
   void box(double l, double t, double r, double b, COLORREF line, COLORREF in) const {
     fill(l, t, r, b, line);
     RECT rc = {X(l) + 1, Y(t) + 1, X(r) - 1, Y(b) - 1};
@@ -446,6 +613,8 @@ struct Gfx {
     FillRect(dc, &rc, br);
     DeleteObject(br);
   }
+
+  // Draws one line of text, vertically centered in the rectangle and shortened with an ellipsis when it does not fit.
   void text(HFONT f, COLORREF c, const std::string &str, double l, double t, double r, double b, int align) const {
     HGDIOBJ old = SelectObject(dc, f);
     SetTextColor(dc, c);
@@ -454,7 +623,8 @@ struct Gfx {
     olDrawText(dc, str.c_str(), &rc, align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
     SelectObject(dc, old);
   }
-  // text placed by its baseline (layout y), for type that must line up with a graphic
+
+  // Text placed by its baseline (layout y), for type that must line up with a graphic.
   void textBase(HFONT f, COLORREF c, const std::string &str, double x, double baseline) const {
     HGDIOBJ old = SelectObject(dc, f);
     TEXTMETRIC tm;
@@ -468,6 +638,8 @@ struct Gfx {
     olDrawText(dc, str.c_str(), &rc, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
     SelectObject(dc, old);
   }
+
+  // Returns the width of a text in layout pixels.
   double width(HFONT f, const std::string &str) const {
     HGDIOBJ old = SelectObject(dc, f);
     RECT rc = {0, 0, 4000, 100};
@@ -475,6 +647,8 @@ struct Gfx {
     SelectObject(dc, old);
     return (rc.right - rc.left) / s;
   }
+
+  // Draws a straight line.
   void line(double x1, double y1, double x2, double y2, COLORREF c, double width = 1) const {
     HPEN p = CreatePen(PS_SOLID, std::max(1, S(width)), c);
     HGDIOBJ old = SelectObject(dc, p);
@@ -483,7 +657,8 @@ struct Gfx {
     SelectObject(dc, old);
     DeleteObject(p);
   }
-  // rounded rectangles (smooth on Windows and macOS)
+
+  // Rounded rectangles, filled and with a 1 px border, smooth on Windows and macOS (round.h).
   void rfill(double l, double t, double r, double b, double rad, COLORREF c) const {
     olRoundFill(dc, l * s + ox, t * s + oy, r * s + ox, b * s + oy, rad * s, c);
   }
@@ -492,7 +667,8 @@ struct Gfx {
     double i = 1.0 / s;
     rfill(l + i, t + i, r - i, b - i, std::max(0.0, rad - i), in);
   }
-  // a smooth (anti-aliased, sub-pixel) polygon
+
+  // A smooth (anti-aliased, sub-pixel) filled polygon.
   void polyAA(const std::vector<std::pair<double, double>> &pts, COLORREF c) const {
     std::vector<double> xy;
     for (auto &q : pts) {
@@ -501,6 +677,8 @@ struct Gfx {
     }
     olPolyFill(dc, xy.data(), (int)pts.size(), c);
   }
+
+  // A filled polygon on whole pixels, for small sharp symbols.
   void poly(const std::vector<std::pair<double, double>> &pts, COLORREF c) const {
     std::vector<POINT> p;
     for (auto &q : pts) p.push_back({(LONG)X(q.first), (LONG)Y(q.second)});
@@ -513,11 +691,14 @@ struct Gfx {
     DeleteObject(pen);
     DeleteObject(br);
   }
+
+  // A filled circle, as a 24-sided polygon.
   void disc(double cx, double cy, double r, COLORREF c) const {
     std::vector<std::pair<double, double>> p;
     for (int i = 0; i < 24; i++) p.push_back({cx + r * std::cos(i * kPi / 12), cy + r * std::sin(i * kPi / 12)});
     poly(p, c);
   }
+
   // The few symbols the UI font has no glyph for, drawn so they look the same everywhere.
   // Returns false for anything else (then it is plain text).
   bool icon(const std::string &glyph, double cx, double cy, COLORREF c, COLORREF bg) const {
@@ -548,31 +729,35 @@ struct Gfx {
     } else if (glyph == "\xe2\x98\xbe") { // moon: a disc with a disc of the background cut out
       disc(cx, cy, 6, c);
       disc(cx + 3.2, cy - 2.2, 5, bg);
-    } else
-      return false;
+    } else return false;
     return true;
   }
-  // a check mark drawn as two strokes, centred in a 16 x 16 box at (x, y)
-  // the check mark of a 16 x 16 box at x, y: two filled strokes drawn the same way as the box
-  // (smooth fill), so it sits in the middle on every system (lines were rounded differently)
+
+  // The check mark of a 16 x 16 box at x, y: two filled strokes drawn the same way as the box (smooth fill), so it
+  // sits in the middle on every system. Lines were rounded differently on each.
   void check(double x, double y, COLORREF c) const {
     const double cx = x + 8, cy = y + 8, w = 1.05; // half the stroke width
     auto stroke = [&](double ax, double ay, double bx, double by) {
       double dx = bx - ax, dy = by - ay, l = std::sqrt(dx * dx + dy * dy);
       double nx = -dy / l * w, ny = dx / l * w, ex = dx / l * w * 0.5, ey = dy / l * w * 0.5;
-      polyAA({{cx + ax + nx - ex, cy + ay + ny - ey}, {cx + bx + nx + ex, cy + by + ny + ey},
-              {cx + bx - nx + ex, cy + by - ny + ey}, {cx + ax - nx - ex, cy + ay - ny - ey}}, c);
+      polyAA({{cx + ax + nx - ex, cy + ay + ny - ey},
+              {cx + bx + nx + ex, cy + by + ny + ey},
+              {cx + bx - nx + ex, cy + by - ny + ey},
+              {cx + ax - nx - ex, cy + ay - ny - ey}},
+             c);
     };
     stroke(-4.0, 0.2, -1.2, 3.0); // the short stroke
     stroke(-1.2, 3.0, 4.2, -3.4); // the long one
   }
 };
 
+// Converts a rectangle from layout to device pixels.
 RECT devRect(State *st, double l, double t, double r, double b) {
   return {(LONG)std::lround(l * st->scale + st->ox), (LONG)std::lround(t * st->scale + st->oy),
           (LONG)std::lround(r * st->scale + st->ox), (LONG)std::lround(b * st->scale + st->oy)};
 }
 
+// Registers a clickable area (in layout pixels) with its id, index and hint.
 void addHit(State *st, double l, double t, double r, double b, int id, int idx, const char *tip) {
   Hit h;
   h.r = devRect(st, l, t, r, b);
@@ -582,17 +767,19 @@ void addHit(State *st, double l, double t, double r, double b, int id, int idx, 
   st->hits.push_back(h);
 }
 
+// Draws a 16 x 16 checkbox and registers it, with a little extra room around it for the mouse.
 void checkbox(State *st, const Gfx &g, double x, double y, bool on, int id, int idx, const char *tip) {
   if (on) {
     g.rfill(x, y, x + 16, y + 16, 4, kBlue);
     g.check(x, y, kWhite);
-  } else
-    g.rbox(x, y, x + 16, y + 16, 4, theme().empty, kPanel);
+  } else g.rbox(x, y, x + 16, y + 16, 4, theme().empty, kPanel);
   addHit(st, x - 4, y - 4, x + 20, y + 20, id, idx, tip);
 }
 
-void button(State *st, const Gfx &g, double l, double t, double r, double b, const std::string &label, int id,
-            int idx, const char *tip, bool primary = false, bool enabled = true, bool active = false) {
+// Draws a button and registers it when enabled. `primary` is the blue one; `active` shows a button that is switched
+// on. Labels that are one of Gfx::icon's symbols are drawn as that symbol.
+void button(State *st, const Gfx &g, double l, double t, double r, double b, const std::string &label, int id, int idx,
+            const char *tip, bool primary = false, bool enabled = true, bool active = false) {
   double rad = std::min(8.0, (b - t) / 2);
   if (primary) {
     g.rfill(l, t, r, b, rad, enabled ? kBlue : kLine);
@@ -605,6 +792,7 @@ void button(State *st, const Gfx &g, double l, double t, double r, double b, con
   if (enabled) addHit(st, l, t, r, b, id, idx, tip);
 }
 
+// Returns the ruler's step in seconds for a zoom: the first round step that is at least 110 layout pixels wide.
 double niceStep(double secPerPx) {
   static const double steps[] = {0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600};
   for (double s : steps)
@@ -612,16 +800,20 @@ double niceStep(double secPerPx) {
   return 7200;
 }
 
+// Returns the timecode offset as shown (and being typed), with its sign.
 double tcOffset(const State *st) { return st->tcMinus ? -st->tcAbs : st->tcAbs; }
 
-// automation shown per track: each reel (tab) has its own track uids
+// Returns the key for a track's automation lanes in State::laneShow. Each reel (tab) has its own track uids, so the
+// reel is part of the key.
 long long laneKey(const State *st, int uid) { return ((long long)st->reel << 32) | (unsigned)uid; }
 
+// Returns how many AAFs (reels) the import holds; at least 1.
 int reelCount(const State *st) { return st->host && st->host->reelCount ? std::max(1, st->host->reelCount()) : 1; }
 
+// True for a reel whose tab was closed but which stays loaded (the first one).
 bool reelHidden(const State *st, int i) { return st->host && st->host->reelHidden && st->host->reelHidden(i); }
 
-// the AAFs with a tab (a closed first tab stays loaded but is not shown or imported)
+// Returns the reels that have a tab; a closed first tab stays loaded but is not shown or imported.
 std::vector<int> shownReels(const State *st) {
   std::vector<int> v;
   for (int i = 0; i < reelCount(st); i++)
@@ -629,6 +821,7 @@ std::vector<int> shownReels(const State *st) {
   return v;
 }
 
+// Returns reel i's importer and options; the shown reel's are the window's own.
 bool reelAt(const State *st, int i, Importer **imp, ImportOptions **opt) {
   if (i == st->reel) {
     *imp = st->imp;
@@ -638,7 +831,8 @@ bool reelAt(const State *st, int i, Importer **imp, ImportOptions **opt) {
   return st->host && st->host->reelAt && st->host->reelAt(i, imp, opt);
 }
 
-// where reel i lands in REAPER (the shown one: with the offset being typed)
+// Returns where reel i lands in REAPER, from its first event to its end. For the shown reel the offset being typed
+// counts.
 bool reelSpan(const State *st, int i, double *a, double *b) {
   Importer *imp;
   ImportOptions *opt;
@@ -650,7 +844,8 @@ bool reelSpan(const State *st, int i, double *a, double *b) {
   return true;
 }
 
-int reelOverlaps(const State *st, int i) { // the first reel it lands on top of, or -1
+// Returns the first other reel that reel i lands on top of in REAPER, or -1.
+int reelOverlaps(const State *st, int i) {
   double a0, a1, b0, b1;
   if (!reelSpan(st, i, &a0, &a1)) return -1;
   for (int k = 0; k < reelCount(st); k++)
@@ -658,7 +853,8 @@ int reelOverlaps(const State *st, int i) { // the first reel it lands on top of,
   return -1;
 }
 
-
+// Returns the time from the first event's start to the last event's end, at least one second long; an AAF without
+// events gives its first minute.
 void sessionRange(const Session &s, double *a, double *b) {
   bool any = false;
   *a = s.start;
@@ -672,6 +868,7 @@ void sessionRange(const Session &s, double *a, double *b) {
   if (*b - *a < 1) *b = *a + 1;
 }
 
+// Formats a gain as dB with one decimal, "0 dB" or "-inf dB".
 std::string dbText(double gain) {
   if (gain <= 0.0) return "-inf dB";
   double db = 20.0 * std::log10(gain);
@@ -679,11 +876,15 @@ std::string dbText(double gain) {
   return strprintf("%+.1f dB", db);
 }
 
+// Formats the AAF's frame rate, such as "25 fps" or "29.97 fps DF".
 std::string fpsText(const Session &s) {
-  if (std::fabs(s.fps - std::round(s.fps)) < 0.001) return strprintf("%d fps%s", (int)std::lround(s.fps), s.dropFrame ? " DF" : "");
+  if (std::fabs(s.fps - std::round(s.fps)) < 0.001)
+    return strprintf("%d fps%s", (int)std::lround(s.fps), s.dropFrame ? " DF" : "");
   return strprintf("%.3g fps%s", s.fps, s.dropFrame ? " DF" : "");
 }
 
+// Shortens a path for display: the home folder as "~" (macOS and Linux), and cut at the front with an ellipsis when
+// it is longer than maxLen bytes.
 std::string shortPath(std::string p, size_t maxLen) {
 #ifndef _WIN32
   if (const char *home = getenv("HOME")) {
@@ -697,22 +898,28 @@ std::string shortPath(std::string p, size_t maxLen) {
   return "\xe2\x80\xa6" + p.substr(cut);
 }
 
-// the first n bytes of s, not splitting a UTF-8 character
+// Returns at most the first n bytes of s, without splitting a UTF-8 character.
 std::string utf8Head(const std::string &s, size_t n) {
   if (n >= s.size()) return s;
   while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
   return s.substr(0, n);
 }
 
-// ------------------------------------------------------------------ rows
+// ---------------------------------------------------------------- Rows
+//
+// The arrange window shows rows: folders, the tracks in them, the tracks outside any folder and the drop line for new
+// tracks at the bottom. State::order is the order the tracks are shown in, closed folders included, and a track's
+// "position" is its index there.
 
+// Builds the rows and the shown order from the session: each folder with its sub-folders and tracks (when folders are
+// on), then the tracks outside any folder, then the drop line.
 void buildRows(State *st) {
   Session &s = st->imp->session();
   st->rows.clear();
   st->order.clear();
   std::vector<bool> placed(s.tracks.size(), false);
   if (st->opt->folders && !s.folders.empty()) {
-    // a folder's row and its tracks; hidden: inside a closed folder (its tracks keep their place, without a row)
+    // A folder's row and its tracks; hidden: inside a closed folder (its tracks keep their place, without a row).
     auto add = [&](const Folder &f, bool hidden) {
       if (!hidden) st->rows.push_back({1, -1, f.key});
       bool closed = hidden || st->closedFolders.count(f.key) > 0;
@@ -739,14 +946,15 @@ void buildRows(State *st) {
   st->rows.push_back({2, -1, std::string()});
 }
 
+// Returns the shown position of a track, or -1.
 int posOfTrack(const State *st, int track) {
   for (size_t i = 0; i < st->order.size(); i++)
     if (st->order[i] == track) return (int)i;
   return -1;
 }
 
-// shown track position at row index ri (a folder row counts as the track below it; past the end = new tracks).
-// Tracks in a closed folder keep their positions but have no row.
+// Returns the shown track position at row index ri. A folder row counts as the track below it, and rows past the end
+// are new tracks. Tracks in a closed folder keep their positions but have no row.
 int posAtRow(const State *st, int ri) {
   if (ri < 0) ri = 0;
   for (int i = ri; i < (int)st->rows.size(); i++)
@@ -755,8 +963,8 @@ int posAtRow(const State *st, int ri) {
   return ri >= (int)st->rows.size() ? n + ri - (int)st->rows.size() + 1 : n;
 }
 
-// row index that shows shown track position pos (new tracks go on and below the drop line); a track in a
-// closed folder: the folder's row
+// Returns the row that shows track position `pos`. New tracks go on and below the drop line, and a track in a closed
+// folder gives the folder's row.
 int rowOfPos(const State *st, int pos) {
   if (pos >= 0 && pos < (int)st->order.size()) {
     int t = st->order[(size_t)pos];
@@ -775,7 +983,8 @@ int rowOfPos(const State *st, int pos) {
   return (int)st->rows.size() - 1 + (pos - (int)st->order.size());
 }
 
-// a closed folder opens when one of its tracks is needed (events moved there, Tab)
+// Opens the closed folder (and the folder around it) that holds a track, when the track is needed: events moved
+// there, or Tab.
 void openFolderOf(State *st, int track) {
   Session &s = st->imp->session();
   if (track < 0 || track >= (int)s.tracks.size()) return;
@@ -786,13 +995,14 @@ void openFolderOf(State *st, int track) {
   if (opened) buildRows(st);
 }
 
+// Returns the index of a folder by its key, or -1.
 int folderIndex(const Session &s, const std::string &key) {
   for (size_t i = 0; i < s.folders.size(); i++)
     if (s.folders[i].key == key) return (int)i;
   return -1;
 }
 
-// the folder a track dropped on row ri goes into ("" = outside any folder)
+// Returns the folder a track dropped on row ri goes into; an empty key means outside any folder.
 [[maybe_unused]] std::string folderOfRow(const State *st, int ri) {
   if (ri < 0) return std::string();
   if (ri >= (int)st->rows.size()) return std::string();
@@ -802,7 +1012,8 @@ int folderIndex(const Session &s, const std::string &key) {
   return std::string();
 }
 
-// where moved tracks land when dropped at slot (the line above row `slot`; past the drop line = outside)
+// Returns the folder that moved tracks go into when dropped at `slot`, the line above row `slot`. Past the drop line
+// they go outside any folder.
 std::string dropKey(const State *st, int slot) {
   int dropIdx = (int)st->rows.size() - 1; // the "new track" line
   if (slot < 0) return std::string();
@@ -815,13 +1026,14 @@ std::string dropKey(const State *st, int slot) {
   return std::string();
 }
 
-// boundary between rows under device y (0 = above the first row)
+// Returns the boundary between rows nearest to device y (0 is above the first row).
 int slotAtY(const State *st, int y) {
   double ly = (y - st->oy) / st->scale;
   int slot = st->scrollRow + (int)std::lround((ly - kLT) / kRowH);
   return std::max(0, std::min(slot, (int)st->rows.size()));
 }
 
+// Returns the row under device y, or -1 outside the lanes.
 int rowAtY(const State *st, int y) {
   double ly = (y - st->oy) / st->scale;
   if (ly < kLT || ly >= kLB) return -1;
