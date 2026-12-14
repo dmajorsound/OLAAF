@@ -6,7 +6,7 @@
 // widths, so the picture lines up like the real window.
 //   render_dialog <AAF> <output.svg> [palette track] [dark]
 // Environment variables pick the state to draw (see dialogPaintTest in dialog.cpp): OLAAF_START, OLAAF_DL,
-// OLAAF_NOASSET, OLAAF_ZOOM, OLAAF_FONT and OLAAF_MONO.
+// OLAAF_NOASSET, OLAAF_ZOOM, OLAAF_FONT, OLAAF_MONO and OLAAF_LOG (error log entries, see below).
 
 #include <cmath>
 #include <cstdio>
@@ -17,6 +17,7 @@
 #include "../src/core/importer.h"
 #include "../src/core/util.h"
 #include "../src/ext/theme.h"
+#include "../src/ext/errorlog.h"
 #include "../third_party/reaper-sdk/WDL/swell/swell.h"
 
 // windows.h and SWELL define min and max as macros, which would break std::min / std::max.
@@ -270,3 +271,30 @@ int updateDownloadState(double *progress, std::string *path, std::string *error)
 void openInstaller(const std::string &) {}
 void revealInFileBrowser(const std::string &) {}
 }
+
+// The error log lives in errorlog.cpp, which writes to the temp folder: stand-ins for the test renderer.
+// OLAAF_LOG=n gives n made-up entries (none without it); OLAAF_LOGSEEN marks them as looked at.
+namespace olaaf {
+std::vector<LogEntry> errorLogEntries() {
+  static const LogEntry samples[] = {
+      {"2026-12-14 08:04:51", "Opening projectx_reel1.aaf: This file is not an AAF, or it is damaged."},
+      {"2026-12-14 08:07:12", "Adding projectx_reel2.aaf: The file could not be opened: ~/data/projectx/aaf"},
+      {"2026-12-14 08:09:30",
+       "Track template: The track template /data/projectx/templates/stems.RTrackTemplate could not be read. The AAF "
+       "is imported without it."},
+      {"2026-12-14 08:11:02", "Unexpected error while building the session: std::bad_alloc"},
+      {"2026-12-14 08:12:03", "REAPER closed unexpectedly while OLAAF was reading an AAF. It may have crashed."}};
+  const char *n = getenv("OLAAF_LOG");
+  int count = n ? std::max(0, atoi(n)) : 0;
+  std::vector<LogEntry> out;
+  for (int i = 0; i < count; i++) out.push_back(samples[(5 - count % 5 + i) % 5]);
+  return out;
+}
+int errorLogCount() { return (int)errorLogEntries().size(); }
+int errorLogUnseen() { return getenv("OLAAF_LOGSEEN") ? 0 : errorLogCount(); }
+void errorLogMarkSeen() {}
+void errorLogClear() {}
+std::string errorLogFileName() { return "OLAAF error log 2026-12-14 0812.txt"; }
+bool errorLogSave(const std::string &, std::string *) { return true; }
+bool errorLogSendToSupport(const std::string &, std::string *, std::string *) { return true; }
+} // namespace olaaf

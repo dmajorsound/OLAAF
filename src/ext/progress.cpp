@@ -13,11 +13,13 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <mutex>
 #include <string>
 #include <thread>
 
 #include "progress.h"
+#include "errorlog.h"
 #include "update.h"
 #include "theme.h"
 #include "logo.h"
@@ -362,7 +364,19 @@ bool runWithProgress(HWND parent, const std::function<bool(const Progress &)> &w
     return !sh.cancel.load();
   };
   std::thread th([&]() {
-    bool r = work(prog);
+    // An exception must not leave the worker thread: that would take REAPER down. It goes to the error log instead,
+    // and the work counts as failed.
+    bool r = false;
+    try {
+      r = work(prog);
+    } catch (const std::exception &e) {
+      std::string what;
+      {
+        std::lock_guard<std::mutex> lk(sh.m);
+        what = sh.detail;
+      }
+      logError("Unexpected error" + (what.empty() ? std::string() : " (" + what + ")") + ": " + e.what());
+    } catch (...) { logError("Unexpected error of an unknown kind while working in the background."); }
     std::lock_guard<std::mutex> lk(sh.m);
     sh.result = r;
     sh.done = true;

@@ -40,6 +40,7 @@
 #include "fonts.h"
 #include "round.h"
 #include "update.h"
+#include "errorlog.h"
 
 // macOS and Linux: SWELL builds the (empty) dialogs from these resources; everything in them is drawn by hand.
 #ifndef _WIN32
@@ -70,6 +71,7 @@ SWELL_DEFINE_DIALOG_RESOURCE_END(IDD_OLAAF_START)
 #define OL_SETUSER(h, v) SetWindowLong(h, GWL_USERDATA, (LONG_PTR)(v))
 #else
 #include <shlobj.h>
+#include <commdlg.h>
 #define OL_GETUSER(h) GetWindowLongPtr(h, GWLP_USERDATA)
 #define OL_SETUSER(h, v) SetWindowLongPtr(h, GWLP_USERDATA, (LONG_PTR)(v))
 #endif
@@ -111,6 +113,49 @@ static bool pickFolder(HWND parent, const char *title, const std::string &start,
 #endif
 }
 
+// Shows the system's save dialog for a text file, opening in `dir` with `name` filled in. Returns false on Cancel.
+static bool pickSaveFile(HWND parent, const char *title, const std::string &dir, const std::string &name,
+                         std::string *out) {
+#ifdef _WIN32
+  // The dialog works with wide strings: the title, the start folder and the name go in, the chosen path comes out.
+  auto wide = [](const std::string &s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, NULL, 0);
+    std::wstring w((size_t)std::max(1, n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
+    return w;
+  };
+  std::wstring wtitle = wide(title), wdir = wide(dir), wname = wide(name);
+  wchar_t file[MAX_PATH * 4] = L"";
+  wcsncpy(file, wname.c_str(), MAX_PATH * 4 - 1);
+  OPENFILENAMEW ofn;
+  memset(&ofn, 0, sizeof(ofn));
+  ofn.lStructSize = sizeof(ofn);
+  ofn.hwndOwner = parent;
+  ofn.lpstrFilter = L"Text files (*.txt)\0*.txt\0\0";
+  ofn.lpstrFile = file;
+  ofn.nMaxFile = MAX_PATH * 4;
+  ofn.lpstrInitialDir = dir.empty() ? NULL : wdir.c_str();
+  ofn.lpstrTitle = wtitle.c_str();
+  ofn.lpstrDefExt = L"txt";
+  ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+  if (!GetSaveFileNameW(&ofn)) return false;
+  char buf[MAX_PATH * 8];
+  WideCharToMultiByte(CP_UTF8, 0, file, -1, buf, sizeof(buf), NULL, NULL);
+  *out = buf;
+  return true;
+#else
+  (void)parent;
+  char buf[4096] = {0};
+  if (!BrowseForSaveFile(title, dir.empty() ? NULL : dir.c_str(), name.c_str(), "Text files (*.txt)\0*.txt\0\0", buf,
+                         sizeof(buf)) ||
+      !buf[0])
+    return false;
+  *out = buf;
+  if (lower(fileExt(*out)) != "txt") *out += ".txt";
+  return true;
+#endif
+}
+
 // The extension's module handle, needed to create the windows (see dialogSetInstance in dialog.h).
 static void *g_hInst = nullptr;
 void dialogSetInstance(void *h) { g_hInst = h; }
@@ -139,8 +184,9 @@ const char *const kShowIn = "Show in the file manager";
 #endif
 
 // The window's timers: waveforms arriving, playback position, the tooltip delay, the update check, the blinking
-// update dot and the download progress.
-const int kPeakTimer = 7, kPlayTimer = 8, kTipTimer = 9, kUpdTimer = 10, kBlinkTimer = 11, kDlTimer = 12;
+// update dot, the download progress and the error log note (new entries, blinking).
+const int kPeakTimer = 7, kPlayTimer = 8, kTipTimer = 9, kUpdTimer = 10, kBlinkTimer = 11, kDlTimer = 12,
+          kLogTimer = 13;
 const COLORREF kWhiteFixed = RGB(0xff, 0xff, 0xff);
 
 // Text on the blue accent: white in light mode, near-black on the brighter dark-mode blue.
@@ -297,7 +343,13 @@ enum HitId {
   H_START_PICK,
   H_START_RECENT,
   H_START_CANCEL,
-  H_START_FMT
+  H_START_FMT,
+  H_LOG,       // the "Error log" note on top
+  H_LOG_BG,    // the error log popover
+  H_LOG_SAVE,  // ... Save as
+  H_LOG_SEND,  // ... Send to support
+  H_LOG_CLEAR, // ... Clear log
+  H_LOG_CLOSE  // ... its close button
 };
 
 // A clickable area in device pixels, with its id, its index and the hint shown in the footer.
@@ -423,6 +475,11 @@ struct State {
   bool blinkOn = true;                 // the update dot blinks
   int updPollsStart = 0;
   int updPolls = 0;
+  bool logOpen = false;      // the error log popover
+  bool logBlinkOn = true;    // the error log dot blinks while there are entries nobody has looked at
+  int logShown = -1;         // errorLogCount() at the last check, to repaint when entries arrive
+  double logR = 0, logB = 0; // the note's right and bottom edge (layout), where the popover hangs
+  std::string logNote;       // what the last Save as / Send to support did
 
   // The stereo meter while a stereo event plays
   // undo / redo of the edits made here (tracks, folders and the selection as they were).
@@ -1339,6 +1396,197 @@ void updatePoll(State *st) {
   InvalidateRect(st->hwnd, NULL, FALSE);
 }
 
+// ---------------------------------------------------------------- Error log
+//
+// While the error log has entries, a note sits on top of both windows: a red dot and "Error log" with the number of
+// entries. The dot blinks while there are entries nobody has looked at. A click opens a popover with the newest
+// entries, from where the log is saved as a file or sent to support (see errorlog.h).
+
+// Draws the error log note with its right edge at `right`, centered on `mid`. Returns its left edge, or `right` when
+// the log is empty and nothing is drawn.
+double paintLogNote(State *st, const Gfx &g, double right, double mid) {
+  int n = errorLogCount();
+  if (n <= 0) return right;
+  bool fresh = errorLogUnseen() > 0;
+  std::string label = "Error log";
+  std::string count = std::to_string(n);
+  double lw = g.width(st->fSmall, label), cw = g.width(st->fTiny, count);
+  double w = 10 + 8 + 7 + lw + 6 + cw + 10, l = right - w, t = mid - 15, b = mid + 15;
+  COLORREF dot = RGB(0xE0, 0x4F, 0x4F);
+  COLORREF edge = mixColor(kPanel, kRed, st->logOpen ? 0.9 : 0.35);
+  g.rbox(l, t, right, b, 8, edge, st->logOpen ? mixColor(kPanel, kRed, 0.08) : kPanel);
+
+  // The dot: full while it is "on" (or once everything has been looked at), a ring while "off".
+  double cx = l + 14, dr = 4;
+  if (!fresh || st->logBlinkOn) g.rfill(cx - dr, mid - dr, cx + dr, mid + dr, dr, dot);
+  else g.rbox(cx - dr, mid - dr, cx + dr, mid + dr, dr, dot, kPanel);
+  g.text(st->fSmall, kRed, label, cx + dr + 7, t, cx + dr + 7 + lw + 4, b, DT_LEFT);
+  g.text(st->fTiny, kMute, count, right - 10 - cw - 1, t + 1, right - 6, b, DT_LEFT);
+  static std::string tip;
+  tip = n == 1 ? "OLAAF ran into a problem. Click to see it, save the log or send it to support."
+               : "OLAAF ran into " + count + " problems. Click to see them, save the log or send it to support.";
+  addHit(st, l, t, right, b, H_LOG, 0, tip.c_str());
+  st->logR = right;
+  st->logB = b;
+  return l;
+}
+
+// Returns the name of the folder that Send to support saves into (the download folder), for the popover's text.
+std::string logSendFolderName() {
+  std::string dir = updateFolder();
+  while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\')) dir.pop_back();
+  std::string name = baseName(dir);
+  return name.empty() ? dir : name;
+}
+
+// Draws the error log popover under the note: the newest entries, Clear log, Save as and Send to support. `maxR` is
+// the window's right edge in layout units, so the popover stays inside it.
+void paintLogPopover(State *st, const Gfx &g, double maxR) {
+  std::vector<LogEntry> entries = errorLogEntries();
+  if (entries.empty()) {
+    st->logOpen = false;
+    return;
+  }
+
+  // The newest entries first, up to two lines each, as many as fit into six rows.
+  const double w = 560, timeW = 118;
+  double r = std::min(st->logR, maxR), l = r - w, t = st->logB + 6;
+  if (l < 8) {
+    l = 8;
+    r = l + w;
+  }
+  const double textL = l + 16 + timeW, textR = r - 16;
+  struct Row {
+    std::string when;
+    std::vector<std::string> lines;
+  };
+  std::vector<Row> rows;
+  int lineCount = 0;
+  for (size_t i = entries.size(); i-- > 0 && rows.size() < 6;) {
+    bool cut = false;
+    Row row;
+    row.when = entries[i].when.substr(0, 16); // without the seconds
+    row.lines = fitLines(g, st->fSmall, entries[i].what, textR - textL, 2, &cut);
+    if (row.lines.empty()) row.lines.push_back("");
+    lineCount += (int)row.lines.size();
+    rows.push_back(row);
+  }
+  int older = (int)entries.size() - (int)rows.size();
+  const double lineH = 17, rowGap = 10;
+  double listH = lineCount * lineH + (rows.size() - 1) * rowGap + (older > 0 ? 24 : 0);
+
+  // What the last action did, or what Send to support will do: below the buttons, up to two lines.
+  std::string note = !st->logNote.empty()
+                         ? st->logNote
+                         : "Send to support saves the log to " + logSendFolderName() + " and opens an email to " +
+                               OLAAF_SUPPORT_MAIL + ". Please attach the file.";
+  bool noteCut = false;
+  std::vector<std::string> noteLines = fitLines(g, st->fSmall, note, w - 32, 2, &noteCut);
+  double h = 64 + listH + 18 + 1 + 16 + 30 + 10 + noteLines.size() * lineH + 14;
+
+  // The panel, with a soft shadow like the other popovers.
+  g.rfill(l - 1, t + 2, r + 3, t + h + 6, 12, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
+  g.rbox(l, t, r, t + h, 12, kLine, kPop);
+  addHit(st, l, t, r, t + h, H_LOG_BG, 0, nullptr);
+  g.text(st->fBold, kInk, "Error log", l + 16, t + 12, r - 60, t + 32, DT_LEFT);
+  g.text(st->fSmall, kMute, "Problems OLAAF ran into, newest first. Send them to support so they can be fixed.", l + 16,
+         t + 32, r - 60, t + 50, DT_LEFT);
+  button(st, g, r - 44, t + 12, r - 16, t + 40, "\xc3\x97", H_LOG_CLOSE, 0, "Close (Esc).");
+
+  // The entries.
+  double y = t + 64;
+  for (size_t k = 0; k < rows.size(); k++) {
+    g.text(st->fMonoSmall, kMute, rows[k].when, l + 16, y, textL - 8, y + lineH, DT_LEFT);
+    for (auto &ln : rows[k].lines) {
+      g.text(st->fSmall, kInk, ln, textL, y, textR, y + lineH, DT_LEFT);
+      y += lineH;
+    }
+    y += rowGap;
+  }
+  y -= rowGap;
+  if (older > 0) {
+    g.text(st->fSmall, kMute, strprintf("%d earlier entr%s in the saved file.", older, older == 1 ? "y is" : "ies are"),
+           textL, y + 6, textR, y + 24, DT_LEFT);
+    y += 24;
+  }
+
+  // The actions: Clear log on the left, Save as and Send to support on the right.
+  y += 18;
+  g.fill(l + 16, y, r - 16, y + 1, kLine);
+  y += 16;
+  const char *sendL = "Send to support";
+  double sw = g.width(st->fBold, sendL) + 36, aw = g.width(st->fBody, "Save as\xe2\x80\xa6") + 28;
+  static std::string sendTip;
+  sendTip = "Saves the log to " + logSendFolderName() +
+            " and opens an email to " OLAAF_SUPPORT_MAIL ". Attach the file before you send it.";
+  button(st, g, r - 16 - sw, y, r - 16, y + 30, sendL, H_LOG_SEND, 0, sendTip.c_str(), true);
+  button(st, g, r - 16 - sw - 8 - aw, y, r - 16 - sw - 8, y + 30, "Save as\xe2\x80\xa6", H_LOG_SAVE, 0,
+         "Save the log as a text file.");
+  double cw = g.width(st->fBody, "Clear log");
+  g.text(st->fBody, kBlue, "Clear log", l + 16, y, l + 16 + cw + 4, y + 30, DT_LEFT);
+  addHit(st, l + 12, y, l + 20 + cw, y + 30, H_LOG_CLEAR, 0, "Empty the log. The note on top goes away.");
+  y += 30 + 10;
+
+  // The note below the buttons (worked out above, for the height).
+  for (auto &ln : noteLines) {
+    g.text(st->fSmall, st->logNote.empty() ? kMute : kInk, ln, l + 16, y, r - 16, y + lineH, DT_LEFT);
+    y += lineH;
+  }
+}
+
+// Handles a click on the error log note or in its popover. Returns true when the click was one of them.
+bool logClick(State *st, int id) {
+  switch (id) {
+  case H_LOG:
+    st->logOpen = !st->logOpen;
+    st->logNote.clear();
+    if (st->logOpen) errorLogMarkSeen(); // looked at: the dot stops blinking
+    break;
+  case H_LOG_BG: break;
+  case H_LOG_CLOSE: st->logOpen = false; break;
+  case H_LOG_CLEAR:
+    errorLogClear();
+    st->logOpen = false;
+    break;
+  case H_LOG_SAVE: {
+    std::string path, err;
+    if (pickSaveFile(st->hwnd, "OLAAF: save the error log", updateFolder(), errorLogFileName(), &path)) {
+      if (errorLogSave(path, &err)) st->logNote = "Saved as " + baseName(path) + ".";
+      else st->logNote = err;
+    }
+    break;
+  }
+  case H_LOG_SEND: {
+    std::string path, err;
+    if (errorLogSendToSupport(updateFolder(), &path, &err))
+      st->logNote = "Saved as " + baseName(path) + " in " + logSendFolderName() +
+                    ". Your email program opens with a message to " OLAAF_SUPPORT_MAIL ": attach the file, then send.";
+    else st->logNote = err;
+    break;
+  }
+  default: return false;
+  }
+  InvalidateRect(st->hwnd, NULL, FALSE);
+  return true;
+}
+
+// Called on the log timer, in both windows: blinks the dot while there are unseen entries, and repaints when entries
+// arrive or are cleared.
+void logTick(State *st) {
+  int n = errorLogCount();
+  bool fresh = errorLogUnseen() > 0;
+  bool repaint = n != st->logShown;
+  st->logShown = n;
+  if (fresh) {
+    st->logBlinkOn = !st->logBlinkOn;
+    repaint = true;
+  } else if (!st->logBlinkOn) {
+    st->logBlinkOn = true;
+    repaint = true;
+  }
+  if (repaint) InvalidateRect(st->hwnd, NULL, FALSE);
+}
+
 // Returns the right edge of the brand (mark and name) at the top left.
 double brandRight(State *st, const Gfx &g) {
   (void)st;
@@ -1415,7 +1663,12 @@ void paintTopBar(State *st, const Gfx &g) {
          "Fades, stereo, markers, folders, clip gain, video and where the audio goes.", false, true, st->optsOpen);
   g.text(st->fBody, kInk, "Options", r - ow + 12, mid - 15, r - 22, mid + 15, DT_LEFT);
   g.icon("\xe2\x96\xbe", r - 14, mid + 0.5, kInk, kPanel);
-  r -= ow + 14;
+  r -= ow + 6;
+  { // the error log note, only while the log has entries
+    double logL = paintLogNote(st, g, r, mid);
+    if (logL < r) r = logL - 6;
+  }
+  r -= 8;
   g.fill(r, mid - 15, r + 1, mid + 15, kLine);
   r -= 14;
   double ew = std::max(90.0, g.width(st->fBody, "Edit cursor") + 24);
@@ -3686,6 +3939,7 @@ void paint(State *st, HDC dc) {
   paintFooter(st, g);
   if (st->helpOpen) paintHelp(st, g); // over the footer too
   if (st->themeMenu) paintThemeMenu(st, g);
+  if (st->logOpen) paintLogPopover(st, g, W - 8);
   paintGonio(st, g);
 }
 
@@ -4634,6 +4888,12 @@ void click(State *st, int x, int y, bool shift) {
                 id == H_SAMPLES || id == H_GAIN_ITEMS || id == H_GAIN_TRACK || id == H_GAIN_OFF || id == H_VIDEO ||
                 id == H_VIDEO_CHOOSE || id == H_COPY_YES || id == H_COPY_NO || id == H_SUBDIR || id == H_DEST_CHOOSE ||
                 id == H_LOCATE;
+  if (st->logOpen && !(id >= H_LOG && id <= H_LOG_CLOSE)) { // a click elsewhere closes the error log
+    st->logOpen = false;
+    InvalidateRect(st->hwnd, NULL, FALSE);
+    if (id == H_LANES || id == H_NONE) return;
+  }
+  if (logClick(st, id)) return;
   if (st->helpOpen && id != H_HELP_BG && id != H_HELP) { // a click anywhere else closes the help
     st->helpOpen = false;
     InvalidateRect(st->hwnd, NULL, FALSE);
@@ -5729,6 +5989,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     embedCheck(st);                                   // audio inside the AAF: unpack it for waveforms, or items only?
     if (shownReels(st).size() > 1) askAboutReels(st); // several AAFs chosen at once
     SetTimer(hwnd, kUpdTimer, 1000, NULL);            // is there a newer OLAAF?
+    SetTimer(hwnd, kLogTimer, 700, NULL);             // new entries in the error log, and its blinking dot
     return 0;
   }
   case WM_TIMER:
@@ -5743,6 +6004,10 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (st && wp == kBlinkTimer) {
       st->blinkOn = !st->blinkOn;
       InvalidateRect(hwnd, NULL, FALSE);
+      return 0;
+    }
+    if (st && wp == kLogTimer) {
+      logTick(st);
       return 0;
     }
     if (st && wp == kDlTimer) {
@@ -6192,6 +6457,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     KillTimer(hwnd, kTipTimer);
     KillTimer(hwnd, kUpdTimer);
     KillTimer(hwnd, kBlinkTimer);
+    KillTimer(hwnd, kLogTimer);
     if (st) stopPlay(st);
     if (st) embedCancel(st, nullptr); // waits for the file being unpacked; the import uses the AAF next
     if (st) st->peaks.stop();
@@ -6243,6 +6509,9 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     if (getenv("OLAAF_STARTHOVER")) ss.startHover = 0;
     if (getenv("OLAAF_THEMEMENU")) ss.themeMenu = true;
     if (getenv("OLAAF_UPD")) ss.updTag = "v0.8.1";
+    if (getenv("OLAAF_LOGOPEN")) ss.logOpen = true;
+    if (getenv("OLAAF_LOGBLINK")) ss.logBlinkOn = false;
+    if (getenv("OLAAF_LOGNOTE")) ss.logNote = getenv("OLAAF_LOGNOTE");
     relayoutStart(&ss);
     paintStart(&ss, dc);
     freeFonts(&ss);
@@ -6272,6 +6541,9 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
   if (getenv("OLAAF_SHOWAUTO")) opt.showAutomation = true;
   if (getenv("OLAAF_OPTS")) st.optsOpen = true;
   if (getenv("OLAAF_HELP")) st.helpOpen = true;
+  if (getenv("OLAAF_LOGOPEN")) st.logOpen = true;
+  if (getenv("OLAAF_LOGBLINK")) st.logBlinkOn = false;
+  if (getenv("OLAAF_LOGNOTE")) st.logNote = getenv("OLAAF_LOGNOTE");
   if (getenv("OLAAF_MISSING")) {
     st.missingOpen = true;
     st.missScroll = atoi(getenv("OLAAF_MISSING"));
@@ -6558,9 +6830,9 @@ int dialogTranslateKey(MSG *msg) {
     return 1;
   }
   if (msg->message == WM_KEYDOWN && msg->wParam == VK_ESCAPE) {
-    if (st->helpOpen || st->optsOpen || st->missingOpen || st->rulesOpen || st->themeMenu || st->folderTrack >= 0 ||
-        st->destTrack >= 0 || st->palTrack >= 0 || !st->palFolder.empty()) {
-      st->optsOpen = st->helpOpen = st->missingOpen = st->rulesOpen = st->themeMenu =
+    if (st->helpOpen || st->optsOpen || st->missingOpen || st->rulesOpen || st->themeMenu || st->logOpen ||
+        st->folderTrack >= 0 || st->destTrack >= 0 || st->palTrack >= 0 || !st->palFolder.empty()) {
+      st->optsOpen = st->helpOpen = st->missingOpen = st->rulesOpen = st->themeMenu = st->logOpen =
           false; // Esc closes an open panel first
       st->folderTrack = st->destTrack = st->palTrack = -1;
       st->palFolder.clear();
@@ -6621,7 +6893,10 @@ void paintStart(State *st, HDC dc) {
     addHit(st, 10, mid - 21, wordR + 6, mid + 21, H_THEME, 0, "The look: System, Dark or Light.");
   }
   paintBrand(st, g, kTopH / 2);
-  drawDmajorLogo(g.dc, g.X(R), g.Y(kTopH / 2), g.S(16), kMute, kMute, st->fSmall);
+  { // dmajorsound on the right, and left of it the error log note while the log has entries
+    int dl = drawDmajorLogo(g.dc, g.X(R), g.Y(kTopH / 2), g.S(16), kMute, kMute, st->fSmall);
+    paintLogNote(st, g, (dl - st->ox) / st->scale - 20, kTopH / 2);
+  }
 
   // The headline, with a paper plane coming in to land.
   g.text(st->fHero, kInk, "Prepare for landing", L, 86, R, 124, DT_LEFT);
@@ -6739,6 +7014,7 @@ void paintStart(State *st, HDC dc) {
     hy += 17;
   }
   if (st->themeMenu) paintThemeMenu(st, g); // over everything
+  if (st->logOpen) paintLogPopover(st, g, SW - 8);
 }
 
 // Shows the file chooser; when AAFs were picked, the start window closes with them.
@@ -6775,6 +7051,7 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     g_startHwnd = hwnd;
     relayoutStart(st);
     SetTimer(hwnd, kUpdTimer, 1000, NULL); // is there a newer OLAAF?
+    SetTimer(hwnd, kLogTimer, 700, NULL);  // new entries in the error log, and its blinking dot
     SetFocus(hwnd);
     return 0;
   }
@@ -6793,7 +7070,7 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     else if (wp == kBlinkTimer) {
       st->blinkOn = !st->blinkOn;
       InvalidateRect(hwnd, NULL, FALSE);
-    }
+    } else if (wp == kLogTimer) logTick(st);
     return 0;
   case WM_ERASEBKGND: return 1;
   case WM_SIZE:
@@ -6859,7 +7136,13 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       InvalidateRect(hwnd, NULL, FALSE);
       return 0;
     }
+    if (st->logOpen && (!h || h->id < H_LOG || h->id > H_LOG_CLOSE)) {
+      st->logOpen = false; // a click elsewhere closes the error log first
+      InvalidateRect(hwnd, NULL, FALSE);
+      return 0;
+    }
     if (!h) return 0;
+    if (logClick(st, h->id)) return 0;
     if (h->id == H_THEME || h->id == H_THEME_PICK) {
       if (h->id == H_THEME) st->themeMenu = !st->themeMenu;
       else pickTheme(st, h->idx);
@@ -6884,8 +7167,8 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 1;
     }
     if (wp == VK_ESCAPE) {
-      if (st->themeMenu) { // Esc closes the look menu first
-        st->themeMenu = false;
+      if (st->themeMenu || st->logOpen) { // Esc closes the look menu or the error log first
+        st->themeMenu = st->logOpen = false;
         InvalidateRect(hwnd, NULL, FALSE);
       } else EndDialog(hwnd, 0);
       return 1;
@@ -6899,6 +7182,7 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   case WM_DESTROY:
     KillTimer(hwnd, kUpdTimer);
     KillTimer(hwnd, kBlinkTimer);
+    KillTimer(hwnd, kLogTimer);
     if (g_startHwnd == hwnd) g_startHwnd = nullptr;
     freeFonts(st);
     return 0;
