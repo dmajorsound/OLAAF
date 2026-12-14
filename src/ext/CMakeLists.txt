@@ -1,6 +1,6 @@
 # olAAF REAPER extension: reaper_olaaf.dll / .dylib / .so
 
-set(EXT_SRC main.cpp progress.cpp dialog.cpp theme.cpp logo.cpp fonts.cpp round.cpp update.cpp)
+set(EXT_SRC main.cpp progress.cpp dialog.cpp theme.cpp logo.cpp fonts.cpp round.cpp update.cpp errorlog.cpp)
 if(WIN32 OR APPLE)
   list(APPEND EXT_SRC fonts_data.cpp) # Mulish and Red Hat Mono, embedded
 endif()

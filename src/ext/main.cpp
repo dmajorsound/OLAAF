@@ -27,11 +27,13 @@ extern char **environ;
 #include "../core/util.h"
 #include "progress.h"
 #include "dialog.h"
+#include "errorlog.h"
 #include "theme.h"
 #include "update.h"
 
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -107,6 +109,46 @@ using namespace olaaf;
 
 // The command id REAPER gave the import action; 0 until it is registered.
 static int g_cmdImport = 0;
+
+// ---------------------------------------------------------------- Problems and the error log
+
+// What the user reads when something failed that OLAAF did not expect: the details are in the error log, which the
+// OLAAF windows show on top.
+static const char *const kUnexpected =
+    "OLAAF ran into an unexpected problem. The details are in the error log: click \"Error log\" at the top of the "
+    "OLAAF window to save it or send it to support.";
+
+// Shows a problem in a message box and writes it to the error log, with what OLAAF was doing (`during`), so it can be
+// sent to support later. A cancelled import is the user's own choice: it is shown, but not logged. An empty message
+// shows nothing.
+static void showProblem(const std::string &during, const std::string &message) {
+  if (message.empty()) return;
+  if (message.rfind("Import cancelled.", 0) != 0) logError(during + ": " + message);
+  ShowMessageBox(message.c_str(), "OLAAF", 0);
+}
+
+// Shows a note in REAPER's console and writes it to the error log, for problems that do not stop the import.
+static void consoleProblem(const std::string &during, const std::string &message) {
+  if (message.empty()) return;
+  logError(during + ": " + message);
+  ShowConsoleMsg(("OLAAF: " + message + "\n").c_str());
+}
+
+// Runs one of OLAAF's entry points and catches any exception, which would otherwise take REAPER down. The exception
+// goes to the error log with what OLAAF was doing, and the user gets a short message. Returns false when one was
+// caught.
+template <class F> static bool guarded(const char *during, F &&work) {
+  std::string what;
+  try {
+    work();
+    return true;
+  } catch (const std::exception &e) { what = e.what(); } catch (...) {
+    what = "an error of an unknown kind";
+  }
+  logError(std::string("Unexpected error while ") + during + ": " + what);
+  ShowMessageBox(kUnexpected, "OLAAF", 0);
+  return false;
+}
 
 // Returns the summary shown after an import: the AAF's name and origin, how many tracks and clips came in, what
 // happened to the media, which files are missing, where the report is, and up to eight notes from the reading.
@@ -809,6 +851,7 @@ static bool loadForImport(const std::string &aaf, ImportOptions &opt, Importer &
       &cancelled);
   if (!ok || cancelled) {
     if (cancelled) err = "Import cancelled.";
+    else if (err.empty()) err = kUnexpected; // the worker caught an exception and logged it
     return false;
   }
   defaultDest = opt.destDir;
@@ -923,6 +966,7 @@ static int loadReelFiles(ReelSet *rs, HWND parent, const std::vector<std::string
     if (cancelled) break;
     if (!ok) {
       failed.push_back(baseName(f) + (err.empty() ? std::string() : ": " + err));
+      logError("Adding " + baseName(f) + ": " + (err.empty() ? std::string("unexpected error") : err));
       continue;
     }
     rs->imps.push_back(std::move(imp));
@@ -1061,7 +1105,7 @@ static void insertTracks(Importer &imp, ImportOptions &opt, const MediaReport &r
     std::string err;
     if (readTrackTemplate(opt.trackTemplate, &tpl, &err))
       chunks = applyTrackTemplate(chunks, tpl, opt.folders ? imp.session().folders : std::vector<Folder>(), base);
-    else ShowConsoleMsg(("OLAAF: " + err + " The AAF is imported without it.\n").c_str());
+    else consoleProblem("Track template", err + " The AAF is imported without it.");
   }
   int added = 0;
   for (size_t i = 0; i < chunks.size(); i++) {
@@ -1160,8 +1204,13 @@ static void importIntoProject() {
   p->opt.destDir = proj[0] ? proj : dirName(fn);
   p->host = makeHost();
   std::string err;
-  if (!loadForImport(fn, p->opt, p->imp, err, p->defaultDest)) {
-    if (!err.empty()) ShowMessageBox(err.c_str(), "OLAAF", 0);
+  bool loaded;
+  {
+    BusyGuard busy("reading an AAF");
+    loaded = loadForImport(fn, p->opt, p->imp, err, p->defaultDest);
+  }
+  if (!loaded) {
+    showProblem("Opening " + baseName(fn), err);
     delete p;
     return;
   }
@@ -1171,23 +1220,34 @@ static void importIntoProject() {
   attachReels(p->host, &p->reels);
   if (files.size() > 1) { // several chosen at once: the others are reels of the same import
     std::string msg;
-    loadReelFiles(&p->reels, GetMainHwnd(), std::vector<std::string>(files.begin() + 1, files.end()), &msg);
-    if (!msg.empty()) ShowConsoleMsg(("OLAAF: " + msg + "\n").c_str());
-  }
-  HWND h = openImportDialog(GetMainHwnd(), p->imp, p->opt, p->host, [p](bool accepted) {
-    saveSettings(p->opt, p->defaultDest);
-    saveMediaFolders(p->opt.searchFolders);
-    if (accepted) {
-      MediaReport rep;
-      int merged = 0;
-      std::string e;
-      if (finishReels(p->reels, rep, merged, e)) insertTracks(p->imp, p->opt, rep, merged);
-      else if (!e.empty()) ShowMessageBox(e.c_str(), "OLAAF", 0);
+    {
+      BusyGuard busy("reading more AAFs");
+      loadReelFiles(&p->reels, GetMainHwnd(), std::vector<std::string>(files.begin() + 1, files.end()), &msg);
     }
+    if (!msg.empty()) ShowConsoleMsg(("OLAAF: " + msg + "\n").c_str()); // failures are in the error log already
+  }
+  errorLogBusy("in the import window");
+  HWND h = openImportDialog(GetMainHwnd(), p->imp, p->opt, p->host, [p](bool accepted) {
+    guarded("building the session", [&]() {
+      saveSettings(p->opt, p->defaultDest);
+      saveMediaFolders(p->opt.searchFolders);
+      if (accepted) {
+        BusyGuard busy("building the session in REAPER");
+        MediaReport rep;
+        int merged = 0;
+        std::string e;
+        if (finishReels(p->reels, rep, merged, e)) insertTracks(p->imp, p->opt, rep, merged);
+        else showProblem("Building the session", e.empty() ? std::string(kUnexpected) : e);
+      }
+    });
+    errorLogBusy("");
     delete p;
     removeTree(sessionTempFolder()); // the import has copied what it needs into the project
   });
-  if (!h) delete p; // one is open already (brought to the front)
+  if (!h) { // one is open already (brought to the front)
+    errorLogBusy("");
+    delete p;
+  }
 }
 
 // REAPER's action hook: runs the import action and leaves every other command to REAPER.
@@ -1198,7 +1258,7 @@ static bool onAction(KbdSectionInfo *sec, int command, int val, int val2, int re
   (void)relmode;
   (void)hwnd;
   if (command == g_cmdImport && g_cmdImport) {
-    importIntoProject();
+    guarded("importing an AAF", importIntoProject);
     return true;
   }
   return false;
@@ -1265,7 +1325,8 @@ static const char *enumFileExtensions(int i, char **desc) {
 // Opens an AAF as a new REAPER project: runs the import with the modal dialog, then hands REAPER the project text
 // line by line. The audio goes next to the AAF unless the dialog says otherwise. Returns 0 on success and -1 when the
 // import failed or was closed.
-static int loadProject(const char *fn, ProjectStateContext *ctx) {
+static int loadProjectUnguarded(const char *fn, ProjectStateContext *ctx) {
+  BusyGuard busy("opening an AAF as a project");
   ImportOptions opt;
   opt.toNative = toNativeColor;
   opt.destDir = dirName(fn);
@@ -1274,7 +1335,7 @@ static int loadProject(const char *fn, ProjectStateContext *ctx) {
   int merged = 0;
   std::string err;
   if (!runImport(fn, opt, imp, rep, merged, err)) {
-    if (!err.empty()) ShowMessageBox(err.c_str(), "OLAAF", 0);
+    showProblem("Opening " + baseName(fn), err);
     return -1;
   }
   std::string rpp = imp.projectRpp(opt);
@@ -1288,6 +1349,14 @@ static int loadProject(const char *fn, ProjectStateContext *ctx) {
   }
   ShowMessageBox(summary(imp, rep, merged).c_str(), "OLAAF", 0);
   return 0;
+}
+
+// REAPER's project import hook: the import above, with any exception caught and logged (see guarded). Returns 0 on
+// success and -1 when the import failed or was closed.
+static int loadProject(const char *fn, ProjectStateContext *ctx) {
+  int result = -1;
+  guarded("opening an AAF as a project", [&]() { result = loadProjectUnguarded(fn, ctx); });
+  return result;
 }
 
 // The project import registration for REAPER.
@@ -1305,6 +1374,7 @@ static accelerator_register_t g_accel = {translateAccel, true, nullptr};
 extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_HINSTANCE hInstance,
                                                                  reaper_plugin_info_t *rec) {
   if (!rec) {
+    errorLogShutdown(); // REAPER quits normally: not a crash
     removeTree(sessionTempFolder());
     plugin_register("-hookcommand2", (void *)onAction);
     plugin_register("-projectimport", &g_projImport);
@@ -1316,6 +1386,7 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
   if (REAPERAPI_LoadAPI(rec->GetFunc) != 0) return 0;
   moveOldOlaafFolder();
   cleanOldTempFolders();
+  errorLogInit(); // also notes a REAPER session that ended while OLAAF was busy
   progressSetInstance((void *)hInstance);
   dialogSetInstance((void *)hInstance);
 
