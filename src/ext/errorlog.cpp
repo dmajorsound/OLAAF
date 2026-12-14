@@ -2,7 +2,8 @@
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
 // The error log declared in errorlog.h. Three small files in the system's temp folder hold it:
-//   * OLAAF-error-log.txt: one entry per line, "time<TAB>message", the newest last (at most kMaxEntries).
+//   * OLAAF-error-log.txt: one entry per line, "time<TAB>message", the newest last (at most kMaxEntries). A message
+//     of an entry that is not serious starts with "(minor) "; lines from 1.0.4 have no mark and count as serious.
 //   * OLAAF-error-log-seen.txt: how many of the entries have been looked at, so the note on top knows when to blink.
 //   * OLAAF-busy-<process id>.txt: exists while this REAPER session is busy with a task (reading, importing). If it
 //     is still there at the next start and its REAPER is gone, that session ended in the middle of the task.
@@ -44,6 +45,9 @@ namespace fs = std::filesystem;
 
 // The log keeps this many entries; older ones drop off, so the file stays small.
 static const size_t kMaxEntries = 200;
+
+// The mark in front of the message of an entry that is not serious, in the log file.
+static const char *const kMinorMark = "(minor) ";
 
 // The entries and the seen count in memory, guarded by one mutex because entries can come from worker threads.
 static std::mutex g_mu;
@@ -116,7 +120,7 @@ static bool writeAll(const std::string &path, const std::string &text) {
 // even when REAPER goes down right after.
 static void saveLocked() {
   std::string text;
-  for (auto &e : g_entries) text += e.when + "\t" + e.what + "\n";
+  for (auto &e : g_entries) text += e.when + "\t" + (e.serious ? "" : kMinorMark) + e.what + "\n";
   writeAll(logPath(), text);
   writeAll(seenPath(), std::to_string(g_seen) + "\n");
 }
@@ -135,13 +139,18 @@ static void loadLocked() {
     p = e + 1;
     size_t tab = line.find('\t');
     if (tab == std::string::npos || line.empty()) continue;
-    g_entries.push_back({line.substr(0, tab), line.substr(tab + 1)});
+    LogEntry entry{line.substr(0, tab), line.substr(tab + 1), true};
+    if (entry.what.rfind(kMinorMark, 0) == 0) {
+      entry.what = entry.what.substr(strlen(kMinorMark));
+      entry.serious = false;
+    }
+    g_entries.push_back(entry);
   }
   g_seen = std::max(0, std::min((int)g_entries.size(), atoi(readAll(seenPath()).c_str())));
 }
 
 // Adds an entry and drops the oldest ones past kMaxEntries. The caller holds g_mu.
-static void addLocked(const std::string &when, const std::string &what) {
+static void addLocked(const std::string &when, const std::string &what, bool serious) {
   // One line per entry: line breaks and tabs in a message become " / " and a space.
   std::string one;
   for (size_t i = 0; i < what.size(); i++) {
@@ -153,7 +162,7 @@ static void addLocked(const std::string &when, const std::string &what) {
     } else one += c == '\t' ? ' ' : c;
   }
   while (!one.empty() && (one.back() == ' ' || one.back() == '/')) one.pop_back();
-  g_entries.push_back({when, anonymizeText(one)});
+  g_entries.push_back({when, anonymizeText(one), serious});
   if (g_entries.size() > kMaxEntries) {
     size_t drop = g_entries.size() - kMaxEntries;
     g_entries.erase(g_entries.begin(), g_entries.begin() + (long)drop);
@@ -194,8 +203,9 @@ static void collectEndedSessionsLocked() {
     size_t tab = text.find('\t');
     std::string when = tab == std::string::npos ? nowText() : text.substr(0, tab);
     std::string task = tab == std::string::npos ? text : text.substr(tab + 1);
-    addLocked(when, "REAPER closed unexpectedly while OLAAF was " + (task.empty() ? "busy" : task) +
-                        ". It may have crashed.");
+    addLocked(when,
+              "REAPER closed unexpectedly while OLAAF was " + (task.empty() ? "busy" : task) + ". It may have crashed.",
+              true);
     removePath(path);
   }
 }
@@ -215,11 +225,11 @@ void errorLogInit() {
 void errorLogShutdown() { removePath(busyPath(processId())); }
 
 // Adds a stamped entry and writes the log at once (see errorlog.h).
-void logError(const std::string &message) {
+void logError(const std::string &message, bool serious) {
   if (message.empty()) return;
   std::lock_guard<std::mutex> l(g_mu);
   loadLocked();
-  addLocked(nowText(), message);
+  addLocked(nowText(), message, serious);
   saveLocked();
 }
 
@@ -248,6 +258,16 @@ int errorLogUnseen() {
   std::lock_guard<std::mutex> l(g_mu);
   loadLocked();
   return (int)g_entries.size() - g_seen;
+}
+
+// Returns the number of serious entries nobody has looked at yet (see errorlog.h). The unseen entries are the newest
+// ones, after the first g_seen.
+int errorLogUnseenSerious() {
+  std::lock_guard<std::mutex> l(g_mu);
+  loadLocked();
+  int n = 0;
+  for (size_t i = (size_t)g_seen; i < g_entries.size(); i++) n += g_entries[i].serious;
+  return n;
 }
 
 // Marks all entries as looked at (see errorlog.h).
@@ -286,7 +306,7 @@ std::string errorLogText() {
       "OLAAF " OLAAF_VERSION_STRING " on " + std::string(systemName()) + " - error log, saved " + nowText() + "\n";
   text += "Personal paths are replaced: ~ is the home folder.\n\n";
   if (entries.empty()) text += "No entries.\n";
-  for (auto &e : entries) text += e.when + "  " + e.what + "\n";
+  for (auto &e : entries) text += e.when + "  " + (e.serious ? "" : kMinorMark) + e.what + "\n";
   return text;
 }
 

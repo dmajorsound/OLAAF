@@ -1398,29 +1398,34 @@ void updatePoll(State *st) {
 
 // ---------------------------------------------------------------- Error log
 //
-// While the error log has entries, a note sits on top of both windows: a red dot and "Error log" with the number of
-// entries. The dot blinks while there are entries nobody has looked at. A click opens a popover with the newest
-// entries, from where the log is saved as a file or sent to support (see errorlog.h).
+// While the error log has entries, a note sits on top of both windows: a dot and "Error log" with the number of
+// entries. Only serious problems make it red, and its dot blinks only while a serious one has not been looked at yet;
+// minor entries leave it gray and still, so they do not distract from the work. A click opens a popover with the
+// newest entries, from where the log is saved as a file or sent to support (see errorlog.h).
 
 // Draws the error log note with its right edge at `right`, centered on `mid`. Returns its left edge, or `right` when
 // the log is empty and nothing is drawn.
 double paintLogNote(State *st, const Gfx &g, double right, double mid) {
   int n = errorLogCount();
   if (n <= 0) return right;
-  bool fresh = errorLogUnseen() > 0;
+  bool fresh = errorLogUnseenSerious() > 0;
+  bool serious = false;
+  for (auto &e : errorLogEntries()) serious |= e.serious;
   std::string label = "Error log";
   std::string count = std::to_string(n);
   double lw = g.width(st->fSmall, label), cw = g.width(st->fTiny, count);
   double w = 10 + 8 + 7 + lw + 6 + cw + 10, l = right - w, t = mid - 15, b = mid + 15;
-  COLORREF dot = RGB(0xE0, 0x4F, 0x4F);
-  COLORREF edge = mixColor(kPanel, kRed, st->logOpen ? 0.9 : 0.35);
-  g.rbox(l, t, right, b, 8, edge, st->logOpen ? mixColor(kPanel, kRed, 0.08) : kPanel);
+  // Red for serious problems, the quiet gray of the window's lines and hints for minor ones only.
+  COLORREF dot = serious ? RGB(0xE0, 0x4F, 0x4F) : mixColor(kPanel, kMute, 0.7);
+  COLORREF ink = serious ? kRed : kMute;
+  COLORREF edge = serious ? mixColor(kPanel, kRed, st->logOpen ? 0.9 : 0.35) : (st->logOpen ? kMute : kLine);
+  g.rbox(l, t, right, b, 8, edge, st->logOpen && serious ? mixColor(kPanel, kRed, 0.08) : kPanel);
 
   // The dot: full while it is "on" (or once everything has been looked at), a ring while "off".
   double cx = l + 14, dr = 4;
   if (!fresh || st->logBlinkOn) g.rfill(cx - dr, mid - dr, cx + dr, mid + dr, dr, dot);
   else g.rbox(cx - dr, mid - dr, cx + dr, mid + dr, dr, dot, kPanel);
-  g.text(st->fSmall, kRed, label, cx + dr + 7, t, cx + dr + 7 + lw + 4, b, DT_LEFT);
+  g.text(st->fSmall, ink, label, cx + dr + 7, t, cx + dr + 7 + lw + 4, b, DT_LEFT);
   g.text(st->fTiny, kMute, count, right - 10 - cw - 1, t + 1, right - 6, b, DT_LEFT);
   static std::string tip;
   tip = n == 1 ? "OLAAF ran into a problem. Click to see it, save the log or send it to support."
@@ -1459,6 +1464,7 @@ void paintLogPopover(State *st, const Gfx &g, double maxR) {
   struct Row {
     std::string when;
     std::vector<std::string> lines;
+    bool serious;
   };
   std::vector<Row> rows;
   int lineCount = 0;
@@ -1466,6 +1472,7 @@ void paintLogPopover(State *st, const Gfx &g, double maxR) {
     bool cut = false;
     Row row;
     row.when = entries[i].when.substr(0, 16); // without the seconds
+    row.serious = entries[i].serious;
     row.lines = fitLines(g, st->fSmall, entries[i].what, textR - textL, 2, &cut);
     if (row.lines.empty()) row.lines.push_back("");
     lineCount += (int)row.lines.size();
@@ -1498,7 +1505,7 @@ void paintLogPopover(State *st, const Gfx &g, double maxR) {
   for (size_t k = 0; k < rows.size(); k++) {
     g.text(st->fMonoSmall, kMute, rows[k].when, l + 16, y, textL - 8, y + lineH, DT_LEFT);
     for (auto &ln : rows[k].lines) {
-      g.text(st->fSmall, kInk, ln, textL, y, textR, y + lineH, DT_LEFT);
+      g.text(st->fSmall, rows[k].serious ? kInk : kMute, ln, textL, y, textR, y + lineH, DT_LEFT); // minor: quieter
       y += lineH;
     }
     y += rowGap;
@@ -1574,7 +1581,7 @@ bool logClick(State *st, int id) {
 // arrive or are cleared.
 void logTick(State *st) {
   int n = errorLogCount();
-  bool fresh = errorLogUnseen() > 0;
+  bool fresh = errorLogUnseenSerious() > 0; // only serious problems blink
   bool repaint = n != st->logShown;
   st->logShown = n;
   if (fresh) {
