@@ -3,7 +3,9 @@
 //
 // The error log: problems OLAAF ran into (a file it could not read, an unexpected error, a REAPER session that ended
 // while OLAAF was busy), kept in one small text file in the system's temp folder so they survive a crash. The windows
-// show a blinking "Error log" note on top while there are entries nobody has looked at yet. From there the log can be
+// show an "Error log" note on top while it has entries. The note blinks only for serious problems nobody has looked at
+// yet (a crash, an unexpected error, an AAF that cannot be opened); smaller ones only show in its count, so they do
+// not distract from the work. From there the log can be
 // saved as a file or sent to dmajorsound support by email. Before the text leaves this file, the home folder and the
 // login name are replaced, so the log carries no personal paths.
 
@@ -13,10 +15,12 @@
 
 namespace olaaf {
 
-// One line of the log: when it happened ("2026-12-14 08:12:03", local time) and what happened.
+// One line of the log: when it happened ("2026-12-14 08:12:03", local time), what happened, and whether it was a
+// serious problem (the note on top blinks for these).
 struct LogEntry {
   std::string when;
   std::string what;
+  bool serious = true;
 };
 
 // The address the "Send to support" email goes to.
@@ -29,8 +33,9 @@ void errorLogInit();
 // Marks this REAPER session as no longer busy. Called when the extension unloads.
 void errorLogShutdown();
 
-// Adds an entry, stamped with the current time. Safe to call from any thread.
-void logError(const std::string &message);
+// Adds an entry, stamped with the current time. `serious` marks a problem that should catch the eye (a crash, an
+// unexpected error, an AAF that cannot be opened); other entries are only counted. Safe to call from any thread.
+void logError(const std::string &message, bool serious = true);
 
 // Notes what OLAAF is doing right now, such as "reading an AAF"; an empty task means it is idle again. While a task is
 // set, a small marker file exists, so a crash during the task shows up in the log at the next start.
@@ -47,9 +52,11 @@ struct BusyGuard {
 // Returns all entries, oldest first.
 std::vector<LogEntry> errorLogEntries();
 
-// Returns how many entries are in the log, and how many of them nobody has looked at yet.
+// Returns how many entries are in the log, how many of them nobody has looked at yet, and how many of those unseen
+// ones are serious (only these make the note blink).
 int errorLogCount();
 int errorLogUnseen();
+int errorLogUnseenSerious();
 
 // Marks every entry as looked at, so the note on top stops blinking.
 void errorLogMarkSeen();

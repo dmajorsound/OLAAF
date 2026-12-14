@@ -127,10 +127,11 @@ static void showProblem(const std::string &during, const std::string &message) {
   ShowMessageBox(message.c_str(), "OLAAF", 0);
 }
 
-// Shows a note in REAPER's console and writes it to the error log, for problems that do not stop the import.
+// Shows a note in REAPER's console and writes it to the error log, for problems that do not stop the import. They
+// are minor: the note on top counts them, but does not blink.
 static void consoleProblem(const std::string &during, const std::string &message) {
   if (message.empty()) return;
-  logError(during + ": " + message);
+  logError(during + ": " + message, false);
   ShowConsoleMsg(("OLAAF: " + message + "\n").c_str());
 }
 
@@ -966,7 +967,8 @@ static int loadReelFiles(ReelSet *rs, HWND parent, const std::vector<std::string
     if (cancelled) break;
     if (!ok) {
       failed.push_back(baseName(f) + (err.empty() ? std::string() : ": " + err));
-      logError("Adding " + baseName(f) + ": " + (err.empty() ? std::string("unexpected error") : err));
+      logError("Adding " + baseName(f) + ": " + (err.empty() ? std::string("unexpected error") : err),
+               false); // minor: the other AAFs of the import still work
       continue;
     }
     rs->imps.push_back(std::move(imp));

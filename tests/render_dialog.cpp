@@ -6,7 +6,7 @@
 // widths, so the picture lines up like the real window.
 //   render_dialog <AAF> <output.svg> [palette track] [dark]
 // Environment variables pick the state to draw (see dialogPaintTest in dialog.cpp): OLAAF_START, OLAAF_DL,
-// OLAAF_NOASSET, OLAAF_ZOOM, OLAAF_FONT, OLAAF_MONO and OLAAF_LOG (error log entries, see below).
+// OLAAF_NOASSET, OLAAF_ZOOM, OLAAF_FONT, OLAAF_MONO and OLAAF_LOG / OLAAF_LOGMINOR (error log entries, see below).
 
 #include <cmath>
 #include <cstdio>
@@ -278,20 +278,29 @@ namespace olaaf {
 std::vector<LogEntry> errorLogEntries() {
   static const LogEntry samples[] = {
       {"2026-12-14 08:04:51", "Opening projectx_reel1.aaf: This file is not an AAF, or it is damaged."},
-      {"2026-12-14 08:07:12", "Adding projectx_reel2.aaf: The file could not be opened: ~/data/projectx/aaf"},
+      {"2026-12-14 08:07:12", "Adding projectx_reel2.aaf: The file could not be opened: ~/data/projectx/aaf", false},
       {"2026-12-14 08:09:30",
        "Track template: The track template /data/projectx/templates/stems.RTrackTemplate could not be read. The AAF "
-       "is imported without it."},
+       "is imported without it.",
+       false},
       {"2026-12-14 08:11:02", "Unexpected error while building the session: std::bad_alloc"},
       {"2026-12-14 08:12:03", "REAPER closed unexpectedly while OLAAF was reading an AAF. It may have crashed."}};
   const char *n = getenv("OLAAF_LOG");
   int count = n ? std::max(0, atoi(n)) : 0;
   std::vector<LogEntry> out;
   for (int i = 0; i < count; i++) out.push_back(samples[(5 - count % 5 + i) % 5]);
+  if (getenv("OLAAF_LOGMINOR")) // only minor entries: the quiet note
+    for (auto &e : out) e.serious = false;
   return out;
 }
 int errorLogCount() { return (int)errorLogEntries().size(); }
 int errorLogUnseen() { return getenv("OLAAF_LOGSEEN") ? 0 : errorLogCount(); }
+int errorLogUnseenSerious() {
+  int n = 0;
+  if (!getenv("OLAAF_LOGSEEN"))
+    for (auto &e : errorLogEntries()) n += e.serious;
+  return n;
+}
 void errorLogMarkSeen() {}
 void errorLogClear() {}
 std::string errorLogFileName() { return "OLAAF error log 2026-12-14 0812.txt"; }
