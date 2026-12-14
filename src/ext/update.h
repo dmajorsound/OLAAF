@@ -12,7 +12,7 @@
 namespace olaaf {
 
 // The version of this build, shown in the footer and compared with the newest release.
-#define OLAAF_VERSION_STRING "1.0.3"
+#define OLAAF_VERSION_STRING "1.0.4"
 
 // Starts the check in the background (only the first call does anything).
 void updateCheckStart();
