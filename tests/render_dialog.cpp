@@ -230,6 +230,8 @@ int main(int argc, char **argv) {
     printf("%s\n", err.c_str());
     return 1;
   }
+  // Why (2026-12-12, Bernd's rule, commit cbf6062): pictures made with this renderer never show real paths or names
+  // from test AAFs, only neutral ones under /data/projectx.
   opt.destDir = "/data/projectx/audio";
   imp.locateMedia(opt);
   imp.setMergeStereo(true);

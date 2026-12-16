@@ -43,6 +43,8 @@ struct Source {
   const char *host;
   const char *path;
 };
+// Why (2026-12-10, commit 8efaf4c): the check used to ask GitHub's API only. It now reads dmajorsound.com and the
+// versions branch first and GitHub's API last, for the reason above.
 static const Source kSources[] = {
     {"dmajorsound.com", "/software/dl.php?t=olaaf&info=release"},
     {"raw.githubusercontent.com", "/dmajorsound/Collector/versions/releases/OLAAF.json"},

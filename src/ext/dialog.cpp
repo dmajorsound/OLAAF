@@ -213,6 +213,7 @@ const double kL = 16, kR = W - 16;
 const double kTopH = 64;       // the bar on top
 const double kAT = kTopH + 12; // arrange window top
 const double kHdr = 220;       // lane header width
+// Why (2026-11-23, commit cafd920): rows became 36 tall so the event name and its waveform both fit.
 const double kRuler = 30, kRowH = 36, kSb = 12;
 const int kRows = 15;
 const double kLT = kAT + 1 + kRuler;                // first lane
@@ -427,6 +428,8 @@ struct State {
   bool edited = false;
   bool merge = true;
   bool accepted = false;
+  // Why (2026-11-23, commit 254438c): the import window no longer blocks REAPER, so the edit cursor can be moved and
+  // the project scrolled while it is open.
   bool modeless = false; // REAPER stays usable while the window is open
   bool optsOpen = false; // the Options panel
   struct {
@@ -792,6 +795,8 @@ struct Gfx {
 
   // The check mark of a 16 x 16 box at x, y: two filled strokes drawn the same way as the box (smooth fill), so it
   // sits in the middle on every system. Lines were rounded differently on each.
+  // Why (2026-11-25, commit 3775787): check marks drawn as lines sat off center on macOS; filled shapes like their
+  // boxes are centered everywhere.
   void check(double x, double y, COLORREF c) const {
     const double cx = x + 8, cy = y + 8, w = 1.05; // half the stroke width
     auto stroke = [&](double ax, double ay, double bx, double by) {
@@ -1293,6 +1298,8 @@ void pickTheme(State *st, int m) {
 // Draws the note about a newer OLAAF in the footer, as in every dmajorsound tool: a light red dot that blinks and
 // "1.0.4 is out", right-aligned to `right`. While downloading it shows the percentage, then "downloaded" or "Download
 // failed". Returns its left edge, or `right` when there is no newer OLAAF.
+// Why (2026-11-25, 0.8.1, commit f3f9123): the update note first blinked by the OLAAF name and moved to the footer,
+// left of dmajorsound.com, so it sits where every dmajorsound tool has it.
 double paintUpdateNote(State *st, const Gfx &g, double right, double t, double b) {
   if (st->updTag.empty()) return right;
   double prog = 0;
@@ -1405,6 +1412,9 @@ void updatePoll(State *st) {
 
 // Draws the error log note with its right edge at `right`, centered on `mid`. Returns its left edge, or `right` when
 // the log is empty and nothing is drawn.
+// Why (2026-12-14, Bernd's request, PR 2 and PR 3): the note sits on top of both windows so a problem is seen without
+// opening anything. Bernd asked after 1.0.4 that it blink only for strong problems; minor entries keep it gray and
+// still.
 double paintLogNote(State *st, const Gfx &g, double right, double mid) {
   int n = errorLogCount();
   if (n <= 0) return right;
@@ -1581,6 +1591,7 @@ bool logClick(State *st, int id) {
 // arrive or are cleared.
 void logTick(State *st) {
   int n = errorLogCount();
+  // Why (2026-12-14, Bernd's request, PR 3): blinking for every entry distracted from the work.
   bool fresh = errorLogUnseenSerious() > 0; // only serious problems blink
   bool repaint = n != st->logShown;
   st->logShown = n;
@@ -1754,6 +1765,9 @@ void paintTopBar(State *st, const Gfx &g) {
     std::vector<std::string> use = numbered.empty() ? labels : numbered;
 
     // Room for "n tracks in all" and the same / own tracks switch, as wide as they are drawn.
+    // Why (2026-12-01, 1.0.1, commit 9cff7c1): with several AAFs and a moved timecode the header got too full and the
+    // count and the switch ran under the Reset TC Offset button. The count goes first because the Import button says it
+    // too, then the switch gets its short name, then it drops.
     double room = avail - updW - (g.width(st->fSmall, "888 tracks in all") + 8) -
                   (g.width(st->fSmall, "same tracks") + 16 + 8) - 12;
     bool fit = false;
@@ -1786,6 +1800,8 @@ void paintTopBar(State *st, const Gfx &g) {
 
     // Still too many (a moved timecode takes room too): only the tabs around the shown one, with < > at the
     // edges that step to the previous / next AAF (like Shift + arrow). The count and the switch go first.
+    // Why (2026-12-01, 1.0.1, commit 9cff7c1): when even the numbered tabs do not fit, only the tabs around the shown
+    // AAF are drawn; a step turns orange when a hidden AAF overlaps.
     int lo = 0, hi = nReels - 1, cur = 0;
     for (int k = 0; k < nReels; k++)
       if (shown[(size_t)k] == st->reel) cur = k;
@@ -3441,6 +3457,8 @@ void paintHelp(State *st, const Gfx &g) {
 }
 
 // The footer: what the thing under the mouse does (or a general hint), dmajorsound on the right.
+// Why (2026-11-22, commit ace196e; 2026-11-23, commit a67b82f): the footer is laid out like in every dmajorsound tool
+// (version left, dmajorsound.com and the mark right), and the hints live in it instead of in pop-up bubbles.
 void paintFooter(State *st, const Gfx &g) {
   double t = H - kFootH, b = H;
   g.fill(0, t, W, t + 1, kLine);
@@ -3576,6 +3594,8 @@ static void embedCancel(State *st, Importer *imp) {
 }
 
 // When the shown AAF has audio inside: uses an earlier unpacking, or asks (once per AAF).
+// Why (2026-11-25, 0.7.8, commit 07c5c8e): OLAAF asks once per AAF whether to unpack its audio for waveforms and
+// listening, or to show the events only.
 static void embedCheck(State *st) {
   if (!st->host || !st->host->embeddedDir || st->embedAsked.count(st->imp)) return;
   if (st->imp->embeddedCount() == 0) return;
@@ -4160,6 +4180,9 @@ bool selectedPair(State *st, int *left, int *right) {
 }
 
 // C: the two selected mono tracks become one stereo track (upper = left); a selected combined track splits again.
+// Why (2026-11-25, commit 4715a19, and 0.8.9, commit 42bb73e): any two mono tracks can become one stereo track, not
+// only .L / .R pairs. When their events do not line up, each side keeps its events and is panned hard to its side in
+// REAPER.
 void combineSelected(State *st) {
   Session &s = st->imp->session();
   static std::string why;
@@ -4463,6 +4486,8 @@ void trackStep(State *st, int dir) {
 
 // Would moving the selection by `delta` tracks put an event on top of one already there?
 // (Touching, or an overlap shorter than a frame, is fine.) Says which in `why`.
+// Why (2026-11-24, commit 3e33108): events cannot be moved onto a spot another event already holds. Touching or an
+// overlap of less than a frame is fine.
 bool moveBlocked(State *st, int delta, std::string *why) {
   if (!delta || st->sel.empty()) return false;
   Session &s = st->imp->session();
@@ -4501,6 +4526,8 @@ bool moveBlocked(State *st, int delta, std::string *why) {
 // Where the selection really goes when moved by `delta` tracks: on a taken spot it goes on in the
 // same direction to the next track that is free there (below the last track: a new one). 0 = no free
 // track (upwards). `note` says what happened.
+// Why (2026-11-24, commit fde25ea): instead of refusing the move, events on a taken spot go on to the next free track
+// in the same direction (below the last track: a new one).
 int freeDelta(State *st, int delta, std::string *note) {
   if (note) note->clear();
   if (!delta || st->sel.empty()) return 0;
@@ -5725,6 +5752,8 @@ bool handleKey(State *st, int vk) {
   in = in || vk == '+' || vk == '=';
   out = out || vk == '-';
 #endif
+  // Why (2026-11-25, 0.7.3, commit a6e4740): R and T first zoomed the other way round (commit fde25ea, 2026-11-24);
+  // they were swapped to match Pro Tools.
   if (!(GetAsyncKeyState(VK_CONTROL) & 0x8000)) { // as in Pro Tools: T zooms in, R zooms out
     in = in || vk == 'T' || vk == 't';
     out = out || vk == 'R' || vk == 'r';
@@ -5783,6 +5812,8 @@ bool handleKey(State *st, int vk) {
     }
     return true;
   }
+  // Why (2026-11-23, commit f2e73f9): the stereo meter opens on demand (Meter button or G) instead of opening by itself
+  // whenever a stereo event plays.
   if (vk == 'G') { // the stereo meter
     st->gonioOpen = !st->gonioOpen;
     InvalidateRect(st->hwnd, NULL, FALSE);
@@ -5858,6 +5889,8 @@ bool handleKey(State *st, int vk) {
   }
 
   // Shift + left / right: previous / next reel (the same on every keyboard layout).
+  // Why (2026-11-24, commit d3eefd8): [ and ] switched reels first, but they need Option / AltGr on German keyboards,
+  // where OLAAF never sees them. The number keys only switch reels without Option / Alt / Shift.
   const bool shiftKey = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
   const bool prevReel = shiftKey && vk == VK_LEFT, nextReel = shiftKey && vk == VK_RIGHT;
   if ((prevReel || nextReel) && shownReels(st).size() > 1) {
@@ -5873,6 +5906,9 @@ bool handleKey(State *st, int vk) {
     closeDialog(st, true);
     return true;
   }
+  // Why (2026-11-24, commits 3042edb and 8bd83b0): Space played the selected event for a short while; the same day it
+  // went back to the timeline, with Shift + Space for the selected event. Since 2026-11-25 (commit 3775787) P shows the pan
+  // automation instead of playing.
   if (vk == VK_SPACE) { // Space: the timeline; Shift + Space: the selected event
     bool event = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
     if (st->playClip || st->playTL) stopPlay(st);
@@ -5949,6 +5985,8 @@ void rightClick(State *st, POINT p) {
 // The import dialog's window procedure: setup, painting, mouse, keys, timers, resizing and closing.
 INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   State *st = (State *)OL_GETUSER(hwnd);
+  // Why (2026-11-25, bug, commit a6e4740): a mouse move that arrived before the window was set up could hit a missing
+  // state (null pointer).
   if (!st && msg != WM_INITDIALOG) return 0; // before set-up or after the window is gone: the default handling
   switch (msg) {
   case WM_INITDIALOG: {
@@ -6113,6 +6151,8 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     EndPaint(hwnd, &ps);
     return 0;
   }
+  // Why (2026-11-25, bug, commit 73a2d71): double-clicks arrive as their own message and were dropped, so renaming a
+  // track only worked with slow clicks.
   case WM_LBUTTONDBLCLK: // the second click of a double-click (Windows / macOS send it instead of a down)
   case WM_LBUTTONDOWN: {
     POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
@@ -6359,6 +6399,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
     // The hint is copied: the text it points to is rebuilt with every paint (a pointer to it went stale
     // and showed random characters in the footer).
+    // Why (2026-11-25, bug, commit 3a0b8d7): this was the fix for those random characters.
     bool same = tip ? (st->tip == st->tipHold.c_str() && st->tipHold == tip) : st->tip == nullptr;
     if (!same || hr != st->hoverRow) {
       if (tip) {

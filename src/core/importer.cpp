@@ -22,6 +22,7 @@ namespace olaaf {
 
 // Lower-cases a name for matching, including the German capitals Ä, Ö and Ü ("GERÄUSCHE" = "geräusche"), which
 // std::tolower leaves alone in UTF-8.
+// Why (2026-11-25, commit 8803e14): sorting words are never case sensitive, umlauts included.
 static std::string foldCase(const std::string &in) {
   std::string s = lower(in);
   for (size_t i = 0; i + 1 < s.size(); i++)
@@ -55,6 +56,9 @@ static std::vector<std::string> tokens(const std::string &name) {
 static std::vector<SortRule> g_rules = defaultSortRules();
 
 // Returns the built-in rules for DX, FX, MX and BG with common English and German track words.
+// Why (2026-11-25, commits f08e1ee, b81a420, 8803e14, 0aed3c1): the folders were renamed DIA, MUS, ATMO -> DX, MX, BG
+// and got new colors; NT moved from BG to FX (FX is checked first, so it went there anyway); DX also takes off,
+// narration, narr and voice over; MX also takes source, temp and layout.
 std::vector<SortRule> defaultSortRules() {
   return {
       {"DX", 0xE8923A, {"dia",       "dx",      "dlg", "dial", "dialog",    "dialogue", "boom",      "lav",
@@ -88,6 +92,8 @@ std::vector<SortRule> defaultSortRules() {
 }
 // Turns folders saved by older OLAAF versions (DIA, MUS, ATMO and their old colors) into today's DX, FX, MX, BG. A
 // color the user picked stays; only the old default colors are replaced. Returns true when something changed.
+// Why (2026-11-25, commit ee611a6): choices and rules saved before the renaming should come back as today's DX, FX, MX,
+// BG instead of as unknown folders.
 bool migrateFolder(std::string &name, uint32_t &color) {
   static const std::pair<const char *, const char *> oldNames[] = {{"DIA", "DX"}, {"MUS", "MX"}, {"ATMO", "BG"}};
   static const uint32_t oldColors[] = {0x5580d4, 0xd9822b, 0xc8423b, 0x1f9a8a, 0x4a86e8};
@@ -168,6 +174,7 @@ std::vector<std::string> splitWords(const std::string &text) {
 // Returns the folder a track belongs in by its name, or "OTHER". Rule words with a separator ("o-ton") match anywhere
 // in the name; other words must be a whole word of the name (a number may follow: "dx1"), and in a second pass words
 // of four letters or more may also start a longer word ("dialogue" in "dialogueedit").
+// Why (2026-11-25, commit 314f103): a number right after a word still matches (dx1, FX12, BG_2).
 std::string trackGroup(const std::string &trackName) {
   auto tk = tokens(trackName);
   std::string low = foldCase(trackName); // never case sensitive
@@ -280,6 +287,8 @@ Folder *Session::folder(const std::string &key) {
 // Sorts every track into a folder by its name. With subFolders, numbered groups of at least two tracks get a folder
 // of their own inside their folder, unless the group is the whole folder. When everything would land in one folder,
 // there are no folders at all.
+// Why (2026-11-26, 0.8.5, commit 7053447): sub groups were added so numbered groups (FX A 1, FX_A_2 ...) get a folder
+// of their own inside DX, FX, MX or BG.
 void Importer::assignDefaultFolders(bool subFolders) {
   std::set<std::string> present;
   for (auto &t : s_.tracks) present.insert(trackGroup(t.name));
@@ -469,6 +478,8 @@ bool Importer::load(const std::string &aafPath, const ImportOptions &opt, std::s
     for (auto &c : t.clips) c.id = id++;
   }
   // No sorting on its own: the tracks come in as the AAF has them ("Sort" in the dialog sorts them).
+  // Why (2026-11-25, commit 47c21b0): tracks used to be sorted into folders on import. Now they come in the AAF's order
+  // and the Sort button sorts them; Unsort takes it back.
   assignUids();
   return true;
 }
@@ -495,6 +506,8 @@ void Importer::locateMedia(const ImportOptions &opt) {
     const char *home = getenv("HOME");
     if (!home) home = getenv("USERPROFILE");
     // The home folder itself and its big standard folders.
+    // Why (2026-11-23, 0.6.0, commit 508bb39): the broad media search was limited to typical user folders to make it
+    // faster.
     if (home) {
       std::string h = home;
       for (const char *sub : {"", "/Desktop", "/Documents", "/Downloads", "/Music", "/Movies", "/Pictures", "/Videos"})
@@ -887,6 +900,8 @@ int Importer::splitStereo(int track, std::string *why) {
 
 // True when deleting the track can't lose anything: no events (not even removed ones), no events that belong to it
 // elsewhere, no automation.
+// Why (2026-11-25, commit 9851784): empty tracks can be deleted before the import, so only tracks where nothing can be
+// lost count as empty: removed events, events moved away (Reset brings them back) and automation all keep a track.
 bool Importer::trackIsEmpty(int track) const {
   if (track < 0 || track >= (int)s_.tracks.size()) return false;
   const Track &t = s_.tracks[(size_t)track];

@@ -29,6 +29,9 @@ extern const EmbeddedFont kEmbeddedFonts[];
 
 // Registers all embedded fonts for this process only (nothing is installed on the system). Returns true when all four
 // are available.
+// Why (2026-11-23, commit 0c4a7e8; 2026-11-28, 0.8.8, commit 10ee173): the fonts are compiled in and registered for
+// REAPER's process only, so nothing is installed on the system. Mulish and Red Hat Mono replaced IBM Plex in 0.8.8 for
+// a calmer look, as in MARK.
 static bool registerFonts() {
   int ok = 0;
   for (const EmbeddedFont *f = kEmbeddedFonts; f->data; f++) {

@@ -49,6 +49,8 @@ static std::string reelWord(const std::string &name) {
 
 // Returns the reel word of every name, but only when every name has one and no two are the same; otherwise an empty
 // list.
+// Why (2026-11-25, commit 98d5e9d): tabs read Reel 1, Reel 2 only when the AAF names number their reels; otherwise the
+// AAF names (or the part that tells them apart) are used.
 std::vector<std::string> reelNumberLabels(const std::vector<std::string> &names) {
   std::vector<std::string> r;
   std::set<std::string> seen;
@@ -125,6 +127,8 @@ static std::set<std::string> trackKeys(const Session &s) {
 
 // Decides whether several AAFs are reels of one film: yes when their names number the reels, or when every reel
 // shares at least 60 % of its track names with the first one. `why` gets the reason in words.
+// Why (2026-11-25, commit e6ba989): after adding AAFs OLAAF asks whether they share tracks or keep their own, and
+// suggests an answer by recognizing numbered reels or the same track layout.
 bool reelsBelongTogether(const std::vector<Session> &reels, std::string *why) {
   if (reels.size() < 2) return false;
   std::vector<std::string> names;
@@ -187,6 +191,8 @@ static std::vector<GainPoint> joinParts(const std::vector<EnvPart> &parts, bool 
 // media, folders, video and markers are appended, its clip ids are moved past the ones in use, and its tracks are
 // either merged into the tracks of the same name or added as tracks of their own. The automation of shared tracks is
 // rebuilt at the end so that each reel's automation stays within its own time.
+// Why (2026-11-24, 0.7.0, commit e86c850; 2026-11-25, commit e6ba989): reels become one session in which tracks of the
+// same name share one REAPER track, and each reel's automation stays in its own time.
 Session combineReels(const std::vector<Session> &reels, const std::vector<double> &shift, bool shareTracks) {
   if (reels.empty()) return Session();
   Session out = reels[0];

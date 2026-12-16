@@ -22,6 +22,8 @@ STEPS = [
      "Blocked? Open Privacy & Security, scroll down and click Open Anyway."],
     ["Double-click Install OLAAF again and choose Open."],
 ]
+# Why (2026-11-29, 0.8.10, commit 75b42c4): no "free" in installer texts (Bernd's rule); the footer says why macOS
+# blocks the installer the first time and that step 2 lets it through.
 FOOTER = "Quit REAPER first. The installer is not signed by Apple, so macOS blocks it the first time \u2013 step 2 lets it through."
 
 # The colors (RGB).

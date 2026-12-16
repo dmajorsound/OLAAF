@@ -55,6 +55,8 @@ static void build(COLORREF face, COLORREF panel, COLORREF track, COLORREF ink) {
 static void buildDefaultDark() {
   build(RGB(0x33, 0x33, 0x33), RGB(0x2a, 0x2a, 0x2a), RGB(0x3b, 0x3b, 0x3b), RGB(0xdc, 0xdc, 0xdc));
 }
+// Why (2026-11-24, commit 5a8b0c3): light mode is a white window with white panels; this is one of Bernd's standing
+// design rules (matte, flat, light mode is white).
 static void buildDefaultLight() {
   build(RGB(0xff, 0xff, 0xff), RGB(0xff, 0xff, 0xff), RGB(0xf5, 0xf5, 0xf6), RGB(0x1f, 0x22, 0x26));
 }

@@ -47,6 +47,8 @@ namespace fs = std::filesystem;
 static const size_t kMaxEntries = 200;
 
 // The mark in front of the message of an entry that is not serious, in the log file.
+// Why (2026-12-14, PR 3): a mark in front of the message keeps the file format of 1.0.4, so older logs still load;
+// their lines have no mark and count as serious.
 static const char *const kMinorMark = "(minor) ";
 
 // The entries and the seen count in memory, guarded by one mutex because entries can come from worker threads.
@@ -188,6 +190,8 @@ static bool processAlive(unsigned long pid) {
 
 // Turns the busy markers of REAPER sessions that are gone into log entries, and deletes those markers. A marker of a
 // REAPER that is still running (a second instance) stays.
+// Why (2026-12-14, Bernd's request, PR 2): Bernd asked that crashes show up in the log too. A crash cannot write its
+// own entry, so a marker file that outlives the crash is read at the next start instead.
 static void collectEndedSessionsLocked() {
   std::string dir = tempFolder();
   if (dir.empty()) return;
@@ -384,6 +388,8 @@ bool errorLogSendToSupport(const std::string &folder, std::string *savedPath, st
   // The email's text: who sends what, then the newest entries, so support sees the problem even when the file is not
   // attached. Windows passes mailto: addresses through a command line of limited length, so the text stays shorter
   // there.
+  // Why (2026-12-14, PR 2): a mailto: link cannot attach a file. So the file is saved and shown in the Finder or
+  // Explorer, ready to be attached by hand, and the newest entries go into the email's text as well.
 #ifdef _WIN32
   const size_t maxLatest = 700;
 #else
@@ -434,6 +440,8 @@ static void replacePathStart(std::string &s, const std::string &from, const std:
 }
 
 // Replaces personal details in paths (see errorlog.h).
+// Why (2026-12-14, PR 2): the log is meant to be sent to support, so it must not carry the user's home folder or login
+// name.
 std::string anonymizeText(const std::string &text) {
   std::string s = text;
 
