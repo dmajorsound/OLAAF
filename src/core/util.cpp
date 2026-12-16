@@ -178,6 +178,8 @@ void trimSubfolders(const std::string &dir, uint64_t maxBytes) {
 
 // Returns "<system temp>/OLAAF-<process id>". The process id keeps two running REAPERs apart; "" when the system has
 // no temp folder.
+// Why (2026-12-09, 1.0.3, commit 302f448): waveforms and unpacked audio used to stay in REAPER's resource folder; now
+// they live only in the system temp folder and are removed after the import or Cancel.
 std::string sessionTempFolder() {
   std::error_code ec;
   fs::path t = fs::temp_directory_path(ec);
@@ -192,6 +194,8 @@ std::string sessionTempFolder() {
 
 // Deletes the OLAAF-* folders in the system temp folder whose newest file is more than a day old. A folder in use by
 // a running REAPER is written to all the time and stays.
+// Why (2026-12-09, 1.0.3, commit 302f448): a crash leaves its temp folder behind; after a day it is removed at the next
+// start.
 void cleanOldTempFolders() {
   std::error_code ec;
   fs::path t = fs::temp_directory_path(ec);

@@ -189,6 +189,8 @@ bool AafFile::load(const std::string &path, const ReadOptions &opt, Session *s, 
     // Trailing blanks would make otherwise equal track names differ (and break .L / .R pairing).
     while (!t.name.empty() && (t.name.back() == ' ' || t.name.back() == '\t')) t.name.pop_back();
     // Unnamed tracks (Media Composer often leaves the slot name empty) get A1, A2 ... as in the editor.
+    // Why (2026-11-24, commit 0d1324b): Media Composer often leaves track names empty; naming them as the editor shows
+    // them (A1, A2 ...) keeps them recognizable.
     if (t.name.empty()) {
       bool avid =
           s->product.find("Media Composer") != std::string::npos || s->company.find("Avid") != std::string::npos;

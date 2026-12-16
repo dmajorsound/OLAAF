@@ -19,6 +19,8 @@ namespace olaaf {
 
 // Text in OLAAF is UTF-8. Windows needs it as UTF-16 (the plain DrawText / SetWindowText take the ANSI code page and
 // turn "–", "·", "▾" into garbage); macOS / Linux (SWELL) take UTF-8 directly.
+// Why (2026-11-22, bug, commit 9605c30): drawing UTF-8 with the narrow Windows calls garbled dashes, dots, arrows and
+// the minus sign.
 #ifdef _WIN32
 // Converts UTF-8 to UTF-16 for the Windows API.
 inline std::wstring olWide(const char *s) {

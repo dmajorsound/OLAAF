@@ -17,6 +17,8 @@ namespace olaaf {
 
 // One line of the log: when it happened ("2026-12-14 08:12:03", local time), what happened, and whether it was a
 // serious problem (the note on top blinks for these).
+// Why (2026-12-14, Bernd's request, PR 3): 1.0.4 blinked for every entry; Bernd asked that only strong problems make it
+// blink so the log does not distract from the work. Hence the serious flag.
 struct LogEntry {
   std::string when;
   std::string what;

@@ -37,6 +37,8 @@ std::string choicesFileName(const std::string &aafPath) {
 
 // A fingerprint of the AAF's events (id, position and length of every clip), so choices are only put back onto the
 // same edit. Returns "<count>-<hash>".
+// Why (2026-11-24, commit ecadb0e): if the AAF was exported again with other events, the dialog starts fresh instead of
+// putting the old choices back.
 static std::string fingerprint(const Session &s) {
   std::vector<std::string> rows;
   for (auto &t : s.tracks)

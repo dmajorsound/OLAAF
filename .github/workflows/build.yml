@@ -12,6 +12,9 @@ on:
 
 jobs:
   macos:
+    # Why (2026-11-23, commits 263c9ca and 72383dc): macos-latest runners kept timing out in the queue and arm64 runners
+    # were out of capacity. Apple signing is not used: Bernd decided on 2026-12-10 not to pursue it for now, so the disk
+    # image explains how to open the unsigned installer.
     runs-on: macos-15-intel # arm64 runners are often out of capacity; this one still builds arm64 + x86_64
     steps:
       - uses: actions/checkout@v4

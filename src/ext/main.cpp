@@ -9,6 +9,9 @@
 // This file also provides the dialog's REAPER services (DialogHost), the listening preview and the settings kept in
 // REAPER's extension settings.
 
+// Comments that start with "Why (date, trigger)" record the reasons behind the code: why a feature exists, why it works
+// this way and which alternative was dropped. When the code changes, these comments are updated, not deleted (Bernd's
+// standing rule of 2026-12-16).
 // C++ headers first: SWELL (macOS and Linux) and windows.h define min and max as macros.
 #include <algorithm>
 #include "../core/audiofile.h"
@@ -121,6 +124,8 @@ static const char *const kUnexpected =
 // Shows a problem in a message box and writes it to the error log, with what OLAAF was doing (`during`), so it can be
 // sent to support later. A cancelled import is the user's own choice: it is shown, but not logged. An empty message
 // shows nothing.
+// Why (2026-12-14, Bernd's request, PR 2): Bernd asked for a log of app errors, crashes and bugs that can be exported
+// and sent to support@dmajorsound.com. A cancel is the user's own choice, not a problem, so it is left out of the log.
 static void showProblem(const std::string &during, const std::string &message) {
   if (message.empty()) return;
   if (message.rfind("Import cancelled.", 0) != 0) logError(during + ": " + message);
@@ -129,6 +134,8 @@ static void showProblem(const std::string &during, const std::string &message) {
 
 // Shows a note in REAPER's console and writes it to the error log, for problems that do not stop the import. They
 // are minor: the note on top counts them, but does not blink.
+// Why (2026-12-14, Bernd's request, PR 3): after 1.0.4 Bernd asked that the log blink only for serious problems and not
+// distract from the work, so these notes are written as minor.
 static void consoleProblem(const std::string &during, const std::string &message) {
   if (message.empty()) return;
   logError(during + ": " + message, false);
@@ -138,6 +145,8 @@ static void consoleProblem(const std::string &during, const std::string &message
 // Runs one of OLAAF's entry points and catches any exception, which would otherwise take REAPER down. The exception
 // goes to the error log with what OLAAF was doing, and the user gets a short message. Returns false when one was
 // caught.
+// Why (2026-12-14, PR 2): an exception that leaves an entry point would take REAPER down; catching it here turns it
+// into a log entry and a short message instead.
 template <class F> static bool guarded(const char *during, F &&work) {
   std::string what;
   try {
@@ -224,11 +233,15 @@ static void saveMediaFolders(const std::vector<std::string> &folders) {
 
 // Fills the import options with the choices remembered from the last import.
 static void loadSettings(ImportOptions &o) {
+  // Why (2026-11-23, 0.6.0, commit 508bb39): copying audio into a subfolder became a single checkbox, off by default;
+  // it is not remembered, so files are only copied when asked for in this import.
   o.copyToSubdir = false; // always starts off: WAVs stay where they are unless asked for this import
   o.mergeStereo = getFlag("merge", true);
   o.fades = getFlag("fades", true);
   o.clipGain = getFlag("gain", true);
   o.clipGainToTrack = getFlag("gainToTrack", false);
+  // Why (2026-11-25, 0.7.3, commit 3a0b8d7): the automation lanes start hidden on every import and the choice is no
+  // longer remembered.
   o.showAutomation = false; // the automation lanes start hidden on every import (the button shows them)
   o.video = getFlag("video", true);
   o.markers = getFlag("markers", true);
@@ -591,6 +604,9 @@ static void copyTextToClipboard(HWND hwnd, const std::string &text) {
 // The choices made for each AAF are kept in REAPER's extension settings, section "olAAF.choices". "index" lists the
 // AAFs, newest first (the last 40 are kept); each AAF's text is stored escaped (an ini value cannot hold line breaks,
 // tabs or spaces at its edges) in parts of 3000 characters.
+// Why (2026-12-09, 1.0.3, commit 302f448): nothing of OLAAF is to stay in REAPER's own folders, so the choices moved
+// from files in <resource>/OLAAF into REAPER's extension settings. The section keeps the internal name olAAF: since
+// 0.5.2 (2026-11-23) only the visible name is OLAAF, the internal ids stayed.
 static const char *kChoicesSec = "olAAF.choices";
 static const size_t kChoicesKeep = 40, kChoicesPart = 3000;
 
@@ -686,6 +702,7 @@ static void saveChoicesSetting(const std::string &name, const std::string &text)
 
 // OLAAF up to 1.0.2 kept peaks, unpacked audio and choices in <REAPER resource folder>/OLAAF. The choices move into
 // the settings, then the folder is deleted, so nothing of OLAAF stays in REAPER's own folders.
+// Why (2026-12-09, 1.0.3, commit 302f448): choices made with older versions are not lost when the old folder goes.
 static void moveOldOlaafFolder() {
   std::string old = joinPath(GetResourcePath(), "OLAAF");
   if (!fileExists(old)) return;
@@ -772,6 +789,9 @@ static DialogHost makeHost() {
 }
 
 // Converts a 0xRRGGBB color to the order REAPER keeps colors in on this system (ColorToNative), for the project file.
+// Why (2026-11-26, commit 8184f6c): the extension asks REAPER for the system's own color order instead of writing a
+// fixed byte order; the command line tool, which has no REAPER, keeps 0x01BBGGRR. Bernd confirmed on 2026-12-13 that
+// the colors come out right in REAPER.
 static uint32_t toNativeColor(uint32_t rgb) {
   return (uint32_t)ColorToNative((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
 }
@@ -1271,6 +1291,8 @@ static bool onAction(KbdSectionInfo *sec, int command, int val, int val2, int re
 // All dmajorsound REAPER extensions share one submenu: Extensions > dmajorsound > <tool> > <items>.
 // Whichever loads first makes "dmajorsound"; the others find it by its name and add their own
 // submenu, so it never shows twice. Every tool uses this same helper.
+// Why (2026-12-09, 1.0.2, commit 2f47823): the import action moved from the top of the Extensions menu into a shared
+// dmajorsound submenu, so it shows once however many dmajorsound tools are installed.
 static HMENU findOrAddSubmenu(HMENU parent, const char *name) {
   int n = GetMenuItemCount(parent);
   for (int i = 0; i < n; i++) {
@@ -1367,6 +1389,8 @@ static project_import_register_t g_projImport = {wantProjectFile, enumFileExtens
 // ---------------------------------------------------------------- Entry
 
 // The keyboard hook: keys go to the import dialog first while it is open (see dialogTranslateKey).
+// Why (2026-11-23, commit 24de691): keys reach the import window through REAPER's accelerator hook: without it M (mute)
+// did not work in the window on Windows.
 static int translateAccel(MSG *msg, accelerator_register_t *) { return olaaf::dialogTranslateKey(msg); }
 static accelerator_register_t g_accel = {translateAccel, true, nullptr};
 
@@ -1392,6 +1416,8 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
   progressSetInstance((void *)hInstance);
   dialogSetInstance((void *)hInstance);
 
+  // Why (2026-12-09, 1.0.2, commit 2f47823): the action's name in the action list stayed the same when the menu
+  // moved.
   static custom_action_register_t act = {0, "DMAJORSOUND_OLAAF_IMPORT", "OLAAF: Import AAF into current project...",
                                          nullptr};
   g_cmdImport = plugin_register("custom_action", &act);
