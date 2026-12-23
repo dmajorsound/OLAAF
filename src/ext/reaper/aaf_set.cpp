@@ -76,6 +76,7 @@ bool AafSet::readFirst(const std::string &aaf, std::string *error) {
   return true;
 }
 
+// Upper and lower case count as the same, as on macOS and Windows.
 bool AafSet::contains(const std::string &path) const {
   for (const auto &aaf : aafs_)
     if (lower(aaf->importer.session().aafPath) == lower(path)) return true;
@@ -112,6 +113,7 @@ int AafSet::readMore(HWND parent, const std::vector<std::string> &files, std::st
   return added;
 }
 
+// Takes an AAF out of the import; the ones after it move up.
 void AafSet::remove(int index) {
   if (index == 0) firstOff_ = true; // the first AAF holds the window's own data: it is only left out
   else if (index > 0 && index < count()) aafs_.erase(aafs_.begin() + index);

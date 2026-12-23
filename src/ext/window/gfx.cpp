@@ -85,6 +85,7 @@ void Gfx::rfill(double l, double t, double r, double b, double rad, COLORREF c) 
   olRoundFill(dc, l * s + ox, t * s + oy, r * s + ox, b * s + oy, rad * s, c);
 }
 
+// The border is a filled shape in the line color with a smaller one on top.
 void Gfx::rbox(double l, double t, double r, double b, double rad, COLORREF line, COLORREF in) const {
   rfill(l, t, r, b, rad, line);
   double i = 1.0 / s;

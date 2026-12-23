@@ -13,6 +13,7 @@
 
 namespace olaaf {
 
+// Only the extension is looked at, not the content.
 MediaKind mediaKindOf(const std::string &path) {
   const std::string ext = lower(fileExt(path));
   if (ext == "wav" || ext == "bwf" || ext == "wave") return MediaKind::Wav;
@@ -69,6 +70,7 @@ int Session::nextClipId() const {
   return last + 1;
 }
 
+// One more than the highest uid in use.
 int Session::nextTrackUid() const {
   int last = 0;
   for (const Track &t : tracks) last = std::max(last, t.uid);

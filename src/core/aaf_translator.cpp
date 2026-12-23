@@ -68,6 +68,7 @@ static double toPan(double aafPan) { return aafPan * 2.0 - 1.0; }
 
 // ---- The session ----
 
+// The media come before the tracks, because the clips refer to them.
 void AafTranslator::run(const std::string &path) {
   readGeneral(path);
   readMedia();
@@ -168,6 +169,7 @@ void AafTranslator::readTracks() {
 
 // ---- One track ----
 
+// Reads one track: its name, channel count, fader, pan and clips.
 Track AafTranslator::readTrack(aafiAudioTrack *source) const {
   Track t;
   t.name = trackName(source);

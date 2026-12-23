@@ -61,6 +61,7 @@ static std::string tempFolder() {
 
 // Returns the paths of the log file, the seen-count file and this session's busy marker.
 static std::string logPath() { return joinPath(tempFolder(), "OLAAF-error-log.txt"); }
+// Returns the file that remembers how far the log has been looked at.
 static std::string seenPath() { return joinPath(tempFolder(), "OLAAF-error-log-seen.txt"); }
 
 // Returns the busy marker's path for a process id.

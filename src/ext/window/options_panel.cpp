@@ -59,6 +59,7 @@ private:
   double y_ = 0;
 };
 
+// The text is muted while the row is disabled.
 void OptionsPainter::row(const std::string &label, bool on, bool enabled, int id, std::string tip) {
   const double boxR = textL_ + 16, boxT = y_ + 6, boxB = y_ + 22;
   if (!enabled) {
@@ -80,6 +81,7 @@ void OptionsPainter::heading(const char *text) {
   y_ += 20;
 }
 
+// Shadow and panel first, then the parts from top to bottom.
 void OptionsPainter::paint() {
   const double top = kTopH - 6;
   g_.rfill(px_ - 1, top + 1, px_ + kOpW + 3, top + kOpH + 5, 12, shadowColor());
@@ -170,6 +172,7 @@ void OptionsPainter::videoRow() {
   y_ += 28;
 }
 
+// Whether WAV files are copied or stay where they are.
 void OptionsPainter::audioFiles() {
   row("Copy audio into a subfolder", opt_.copyToSubdir, true, opt_.copyToSubdir ? H_COPY_NO : H_COPY_YES,
       "On: WAV files are copied into the audio subfolder. Off: they stay where they are. MXF, AIFF and embedded audio "
@@ -217,6 +220,7 @@ void OptionsPainter::mediaFound() {
   y_ += 28;
 }
 
+// The version under a thin line, at the bottom of the panel.
 void OptionsPainter::versionLine() {
   g_.fill(textL_, y_, right_, y_ + 1, kLine);
   g_.text(st_->fTag, kMute, "V " OLAAF_VERSION_STRING " developed with AI assistance \xc2\xb7 dmajorsound.com", textL_,

@@ -121,6 +121,7 @@ const SavedChoices::Row *SavedChoices::find(const char *kind) const {
   return nullptr;
 }
 
+// Rows are separated by line breaks and fields by tabs; the first line names the format.
 bool SavedChoices::parse(const std::string &text) {
   std::istringstream in(text);
   std::string line;
@@ -132,6 +133,7 @@ bool SavedChoices::parse(const std::string &text) {
   return events_ && events_->size() >= 2 && options_ && options_->size() >= 10;
 }
 
+// The options are in a fixed order, as choicesToText wrote them.
 void SavedChoices::readOptions(ImportOptions &opt) const {
   opt.mergeStereo = isOn(1);
   opt.fades = isOn(2);
@@ -145,6 +147,7 @@ void SavedChoices::readOptions(ImportOptions &opt) const {
   if (const Row *subdir = find("subdir")) opt.subdir = subdir->size() > 1 ? (*subdir)[1] : "";
 }
 
+// Reads the folders in the saved order.
 std::vector<Folder> SavedChoices::readFolders() const {
   std::vector<Folder> folders;
   for (const Row &r : rows_) {
@@ -178,6 +181,7 @@ static bool placeEvents(const SavedChoices::Row &row, std::map<int, const Clip *
   return true;
 }
 
+// Each track row is followed by a row with its events; every event of the AAF must be placed exactly once.
 bool SavedChoices::readTracks(const Session &loaded, std::vector<Track> &tracks) const {
   std::map<int, const Track *> byUid;
   std::map<int, const Clip *> unplaced;

@@ -49,6 +49,7 @@ static std::vector<std::string> possiblePaths(const std::string &path) {
   return paths;
 }
 
+// Only remembers where to search: the folders are read when the first file isn't where the AAF says.
 MediaFinder::MediaFinder(const std::vector<std::string> &searchFolders, const std::string &aafPath)
     : searchFolders_(searchFolders), aafFolder_(dirName(aafPath)) {}
 

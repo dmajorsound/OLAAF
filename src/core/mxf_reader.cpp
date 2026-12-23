@@ -168,6 +168,7 @@ bool MxfSound::is(uint16_t tag, const Property &property) const {
   return !memcmp(ul, property.ul, 7) && !memcmp(ul + 8, property.ul + 8, 7);
 }
 
+// Takes over the properties of one set that say something about the sound or the timecode.
 void MxfSound::addSet(int type, const std::vector<unsigned char> &set) {
   forEachEntry(set, [&](uint16_t tag, const unsigned char *value, int length) {
     if (type == kTimecodeComponent) {

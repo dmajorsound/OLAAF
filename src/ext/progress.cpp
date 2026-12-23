@@ -166,6 +166,7 @@ private:
   int width_, height_, left_, right_; // the window, and the edges of its content
 };
 
+// Draws the whole window for this moment of the animation.
 void ProgressPainter::paint() {
   double fraction;
   std::string detail;
@@ -245,6 +246,7 @@ void ProgressPainter::bar(double fraction) {
   text(dc_, ui_->fSmall, kInk, percent, r + S(6), t - S(4), right_ - S(24), b + S(4), DT_RIGHT);
 }
 
+// The Cancel button, which reads "Stopping..." once it was clicked.
 void ProgressPainter::cancelButton() {
   const RECT rc = {right_ - S(84), S(260), right_, S(290)};
   ui_->cancelRc = rc;

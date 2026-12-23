@@ -350,6 +350,7 @@ std::string joinText(const std::vector<std::string> &parts, const std::string &s
   return out;
 }
 
+// FNV-1a, 64 bit.
 uint64_t textHash(const std::string &text, uint64_t hash) {
   for (unsigned char c : text) hash = (hash ^ c) * 1099511628211ull;
   return hash;

@@ -31,6 +31,7 @@ static bool readFlag(const char *key, bool def) {
   return value.empty() ? def : value[0] == '1';
 }
 
+// Writes an on/off setting.
 static void writeFlag(const char *key, bool on) { writeSetting(key, on ? "1" : "0"); }
 
 // Reads and writes a list of paths, one per line.
@@ -40,6 +41,7 @@ static std::vector<std::string> readList(const char *key) {
   return list;
 }
 
+// Writes a list as one setting.
 static void writeList(const char *key, std::vector<std::string> list) {
   if (list.size() > kListKeeps) list.resize(kListKeeps);
   writeSetting(key, joinText(list, "\n"));

@@ -90,6 +90,7 @@ void ReelCombiner::addWarnings(const Session &reel, const std::string &label) {
   for (const std::string &w : reel.warnings) out_.warnings.push_back(label + ": " + w);
 }
 
+// The reel's clip ids and media numbers are moved past the ones in use, so nothing collides.
 void ReelCombiner::add(Session reel, double shift, const std::string &label, const std::string &shortName) {
   move(reel, shift);
   addWarnings(reel, label);
@@ -198,6 +199,7 @@ void ReelCombiner::joinAutomation(Track &t, std::vector<ReelPart> &parts) {
   if (pan) t.panEnv = joinEnvelopes(parts, &ReelPart::panEnv, &ReelPart::pan);
 }
 
+// Joins the automation of the tracks that more than one reel uses and puts every track's events in order.
 Session ReelCombiner::finish() {
   for (Track &t : out_.tracks) {
     std::vector<ReelPart> &parts = parts_[t.uid];

@@ -11,6 +11,7 @@
 
 namespace olaaf {
 
+// The extension decides how the file is read.
 bool PcmReader::open(const std::string &path) {
   if (file_.isOpen() && path == path_) return true;
   close();
@@ -27,6 +28,7 @@ void PcmReader::close() {
   path_.clear();
 }
 
+// Only the part of the stretch inside the file is read; the rest stays at 0.
 void PcmReader::read(double time, int channel, int n, std::vector<float> &out) {
   out.assign((size_t)std::max(0, n), 0.0f);
   if (!file_.isOpen() || n <= 0 || channel < 0 || channel >= channels()) return;

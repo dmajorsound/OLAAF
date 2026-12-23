@@ -17,6 +17,7 @@ namespace olaaf {
 // Returns whether a kind of file has to be rewritten as Broadcast WAV.
 static bool needsConversion(MediaKind kind) { return kind == MediaKind::Mxf || kind == MediaKind::Aiff; }
 
+// Works out the folder the audio goes into, without creating it yet.
 MediaPreparer::MediaPreparer(Session &session, AafFile *aaf, const ImportOptions &opt, const Progress &progress)
     : s_(session), aaf_(aaf), opt_(opt), progress_(progress), used_(session.usedMedia()) {
   folder_ = opt.destDir.empty() ? dirName(s_.aafPath) : opt.destDir;

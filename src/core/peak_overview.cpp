@@ -15,6 +15,7 @@ namespace olaaf {
 static const int kBlock = 256; // Frames per fine peak.
 static const int kCoarse = 64; // Fine peaks per coarse peak.
 
+// A range that starts or ends inside a block counts the whole block.
 float PeakOverview::peak(int channel, double t0, double t1) const {
   if (channel < 0 || channel >= channels) return -1;
   double b0 = t0 * rate / kBlock, b1 = t1 * rate / kBlock;
@@ -77,6 +78,7 @@ static void makeCoarse(PeakOverview &peaks) {
     }
 }
 
+// Checks that the format can be shown, reads the file, and builds both levels.
 std::shared_ptr<PeakOverview> scanPeaks(const std::string &path, MediaKind kind, const std::atomic<bool> &stop,
                                         std::string *why) {
   PcmInfo in;
