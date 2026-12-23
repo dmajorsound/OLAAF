@@ -50,8 +50,7 @@ struct MixEvent {
 // The REAPER services the dialog needs, provided by main.cpp, which owns the REAPER API. Keeping them behind
 // functions lets the dialog be drawn in tests without REAPER.
 struct DialogHost {
-  // Asks for a line of text, picks a color and picks a file, with REAPER's own dialogs; returns false on Cancel.
-  std::function<bool(const char *title, const char *caption, std::string *value)> askText;
+  // Picks a color and picks a file, with REAPER's own dialogs; returns false on Cancel.
   std::function<bool(HWND parent, uint32_t *rgb)> pickColor; // 0xRRGGBB
   std::function<bool(const char *title, std::string *path)> pickFile;
 

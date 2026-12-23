@@ -27,7 +27,6 @@ enum class MediaKind { Wav, Aiff, Mxf, Embedded, Unknown };
 // One audio file referenced by the AAF (one essence), linked on disk or embedded in the AAF.
 struct Media {
   std::string name;        // name shown in the editor
-  std::string uniqueName;  // unique, safe for file names
   std::string originalUri; // as written in the AAF (file:///...)
   std::string foundPath;   // where we found it on disk (empty = missing)
   std::string outPath;     // file REAPER will use (after copy / conversion)

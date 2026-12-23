@@ -53,7 +53,6 @@ extern char **environ;
 #define REAPERAPI_WANT_ColorToNative
 #define REAPERAPI_WANT_ColorFromNative
 #define REAPERAPI_WANT_GR_SelectColor
-#define REAPERAPI_WANT_GetUserInputs
 #define REAPERAPI_WANT_GetCursorPosition
 #define REAPERAPI_WANT_CountTracks
 #define REAPERAPI_WANT_GetProjectPath
@@ -368,7 +367,7 @@ public:
       double pa = envAt(e.panEnv.get(), ta, e.pan), pz = envAt(e.panEnv.get(), tz, e.pan);
       for (int f = 0; f < tr.samples_out && f < z - a; f++) {
         double t = t0 + (a + f) / sr - e.pos; // into the event
-        double k = z > a ? (double)f / (double)(z - a) : 0.0;
+        double k = (double)f / (double)(z - a);
         double g = e.gain * (va + (vz - va) * k);
         double pan = std::max(-1.0, std::min(1.0, pa + (pz - pa) * k));
         if (e.fadeIn > 0 && t < e.fadeIn) g *= t / e.fadeIn;
@@ -413,11 +412,11 @@ struct Voice {
   bool on = false;
 };
 
-// Where the event started and how long it is, to stop it at its end; g_timeline is true while the whole timeline
-// plays.
-static Voice g_voice[2];
-static double g_start = 0, g_len = 0;
-static bool g_timeline = false; // pos() reports the timeline position
+// The one voice that plays, the length of the event it plays (to stop it at its end), and whether it plays the whole
+// timeline instead of one event: then pos() reports the timeline position.
+static Voice g_voice;
+static double g_len = 0;
+static bool g_timeline = false;
 
 // REAPER's preview register carries its own lock: a critical section on Windows, a mutex elsewhere.
 static void lockInit(preview_register_t &r) {
@@ -437,14 +436,11 @@ static void lockFree(preview_register_t &r) {
 
 // Stops whatever plays and frees its source.
 static void stop() {
-  for (auto &v : g_voice) {
-    if (!v.on) continue;
-    StopPreview(&v.reg);
-    delete v.reg.src;
-    lockFree(v.reg);
-    v.reg = preview_register_t();
-    v.on = false;
-  }
+  if (!g_voice.on) return;
+  StopPreview(&g_voice.reg);
+  delete g_voice.reg.src;
+  lockFree(g_voice.reg);
+  g_voice = Voice();
 }
 
 // Plays a mix from `start` seconds, in place of whatever played. Takes ownership of `mix`; returns false if it holds
@@ -455,7 +451,7 @@ static bool playMix(TimelineSource *mix, double start, bool timeline) {
     delete mix;
     return false;
   }
-  Voice &v = g_voice[0];
+  Voice &v = g_voice;
   lockInit(v.reg);
   v.reg.src = mix;
   v.reg.m_out_chan = 0;
@@ -483,7 +479,6 @@ static bool play(const std::vector<PreviewPart> &parts) {
     e.chan = p.chan;
     evs.push_back(e);
   }
-  g_start = 0;
   g_len = parts[0].length;
   return playMix(new TimelineSource(evs, parts[0].length), 0, false);
 }
@@ -491,8 +486,8 @@ static bool play(const std::vector<PreviewPart> &parts) {
 // Returns the seconds played, or -1 when stopped. At the end of the event (or of the timeline) it stops by itself.
 // While the timeline plays, it returns the timeline position.
 static double pos() {
-  if (!g_voice[0].on) return -1;
-  preview_register_t &r = g_voice[0].reg;
+  if (!g_voice.on) return -1;
+  preview_register_t &r = g_voice.reg;
 #ifdef _WIN32
   EnterCriticalSection(&r.cs);
   double c = r.curpos;
@@ -509,8 +504,7 @@ static double pos() {
     }
     return c;
   }
-  double played = c - g_start;
-  bool done = played >= g_len;
+  bool done = c >= g_len;
   if (r.src) {
     double srcLen = r.src->GetLength();
     if (srcLen > 0 && c >= srcLen - 0.001) done = true;
@@ -519,7 +513,7 @@ static double pos() {
     stop();
     return -1;
   }
-  return std::max(0.0, played);
+  return std::max(0.0, c);
 }
 
 // Plays the whole timeline, every event mixed, from `start` to `end` in timeline seconds.
@@ -724,14 +718,6 @@ static void moveOldOlaafFolder() {
 // Fills in the REAPER services the dialog needs (see DialogHost in dialog.h).
 static DialogHost makeHost() {
   DialogHost h;
-  h.askText = [](const char *title, const char *caption, std::string *value) {
-    char buf[4096];
-    snprintf(buf, sizeof(buf), "%s", value->c_str());
-    std::string cap = std::string(caption) + ",extrawidth=260,separator=\x1f";
-    if (!GetUserInputs(title, 1, cap.c_str(), buf, sizeof(buf))) return false;
-    *value = buf;
-    return true;
-  };
   h.pickColor = [](HWND parent, uint32_t *rgb) {
     int c = ColorToNative((*rgb >> 16) & 255, (*rgb >> 8) & 255, *rgb & 255);
     if (!GR_SelectColor(parent, &c)) return false;

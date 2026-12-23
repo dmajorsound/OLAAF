@@ -257,13 +257,6 @@ int errorLogCount() {
   return (int)g_entries.size();
 }
 
-// Returns the number of entries nobody has looked at yet (see errorlog.h).
-int errorLogUnseen() {
-  std::lock_guard<std::mutex> l(g_mu);
-  loadLocked();
-  return (int)g_entries.size() - g_seen;
-}
-
 // Returns the number of serious entries nobody has looked at yet (see errorlog.h). The unseen entries are the newest
 // ones, after the first g_seen.
 int errorLogUnseenSerious() {

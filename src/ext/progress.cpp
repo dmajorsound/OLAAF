@@ -94,7 +94,7 @@ struct Ui {
   std::chrono::steady_clock::time_point t0;
   RECT cancelRc{};
   double scale = 1.0;
-  HFONT fTitle = nullptr, fTag = nullptr, fLine = nullptr, fSmall = nullptr, fBtn = nullptr, fLogo = nullptr;
+  HFONT fTitle = nullptr, fTag = nullptr, fLine = nullptr, fSmall = nullptr, fBtn = nullptr;
 };
 
 // Returns one of the fun lines for what the worker is doing right now, changing every 2.2 seconds.
@@ -274,7 +274,6 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     SetWindowText(hwnd, "OLAAF");
     ui->fTitle = makeFont(16, true, ui->scale);
     ui->fTag = makeFont(10, false, ui->scale);
-    ui->fLogo = makeFont(10, false, ui->scale);
     ui->fLine = makeFont(13, true, ui->scale);
     ui->fSmall = makeFont(11.5, false, ui->scale);
     ui->fBtn = makeFont(12.5, false, ui->scale);
@@ -332,7 +331,6 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (ui) {
       DeleteObject(ui->fTitle);
       DeleteObject(ui->fTag);
-      DeleteObject(ui->fLogo);
       DeleteObject(ui->fLine);
       DeleteObject(ui->fSmall);
       DeleteObject(ui->fBtn);

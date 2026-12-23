@@ -50,9 +50,6 @@ void removePath(const std::string &path);
 // most maxBytes.
 void trimFolder(const std::string &dir, uint64_t maxBytes);
 
-// The same for a folder of folders: whole subfolders are deleted, the least recently changed first.
-void trimSubfolders(const std::string &dir, uint64_t maxBytes);
-
 // Returns the folder for this REAPER's working files in the system temp folder
 // ("OLAAF-<process id>"). The folder is not created here.
 std::string sessionTempFolder();

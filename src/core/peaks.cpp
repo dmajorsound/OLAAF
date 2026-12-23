@@ -220,11 +220,10 @@ void PeakCache::run(std::vector<Job> jobs) {
         break;
       }
     std::string why;
-    bool fromDisk = false;
-    if (!p) fromDisk = (p = loadDisk(jobs[i].path)) != nullptr; // read in an earlier import
+    if (!p) p = loadDisk(jobs[i].path); // read in an earlier import
     if (!p) {
       p = scan(jobs[i], stop_, &why);
-      if (p && !stop_ && !fromDisk) saveDisk(jobs[i].path, *p);
+      if (p && !stop_) saveDisk(jobs[i].path, *p);
     }
     if (!p && !stop_) {
       std::lock_guard<std::mutex> l(mu_);

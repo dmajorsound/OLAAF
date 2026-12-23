@@ -183,10 +183,9 @@ const char *const kShowIn = "Show in Finder";
 const char *const kShowIn = "Show in the file manager";
 #endif
 
-// The window's timers: waveforms arriving, playback position, the tooltip delay, the update check, the blinking
-// update dot, the download progress and the error log note (new entries, blinking).
-const int kPeakTimer = 7, kPlayTimer = 8, kTipTimer = 9, kUpdTimer = 10, kBlinkTimer = 11, kDlTimer = 12,
-          kLogTimer = 13;
+// The window's timers: waveforms arriving, playback position, the update check, the blinking update dot, the download
+// progress and the error log note (new entries, blinking).
+const int kPeakTimer = 7, kPlayTimer = 8, kUpdTimer = 10, kBlinkTimer = 11, kDlTimer = 12, kLogTimer = 13;
 const COLORREF kWhiteFixed = RGB(0xff, 0xff, 0xff);
 
 // Text on the blue accent: white in light mode, near-black on the brighter dark-mode blue.
@@ -239,7 +238,6 @@ enum HitId {
   H_ZOOM_OUT,
   H_MERGE,
   H_FADES,
-  H_GAIN,
   H_COPY_YES,
   H_COPY_NO,
   H_SUBDIR,
@@ -247,8 +245,6 @@ enum HitId {
   H_LOCATE,
   H_CANCEL,
   H_IMPORT,
-  H_TC_PLUS,
-  H_TC_MINUS,
   H_TC_VALUE,
   H_TC_CURSOR,
   H_PAL,
@@ -299,7 +295,6 @@ enum HitId {
   H_HELP_BG,
   H_UPDATE,
   H_EV_SWAP,
-  H_TRACK_SWAP,
   H_GONIO_CLOSE,
   H_GONIO_BG,
   H_GONIO_TOGGLE,
@@ -436,14 +431,14 @@ struct State {
     double l, t, r, b;
   } optsBtn{0, 0, 0, 0};
   bool fpsDismissed = false; // the frame rate warning was closed
-  // Audio inside the AAF: asked once per AAF whether to unpack it now (waveforms, listening) or show the items only
-  // which media files exist (mediaThere).
+  // Which media files exist (mediaThere).
   Importer *exImp = nullptr;
   int exRev = -1, mediaRev = 0;
   long long exTick = 0;
   std::vector<char> ex;
   StartData *start = nullptr; // the start window (no AAF yet)
   int startHover = -1;
+  // Audio inside the AAF: asked once per AAF whether to unpack it now (waveforms, listening) or show the items only.
   bool embedAsk = false;
   std::set<Importer *> embedAsked;
   struct EmbedJob { // one AAF being unpacked on a worker thread
@@ -468,7 +463,6 @@ struct State {
   double playhead = -1;                // timeline seconds (AAF time); -1 = where the AAF starts
   double playFrom = 0;                 // where timeline playback started (stop goes back there)
   bool helpOpen = false;               // the help and shortcut window
-  bool tipVisible = false;             // the tooltip shows after a short hover
   std::string tipHold;                 // the hovered hint, copied (st->tip points here then)
   std::vector<std::string> stereoTips; // the L+R button's hint per track
   std::map<long long, int> laneShow;   // reel + track uid (laneKey) -> automation shown: 1 volume (V), 2 pan (P)
@@ -476,7 +470,6 @@ struct State {
   double mouseLX = -1, mouseLY = -1;   // mouse, in layout units
   std::string updTag, updUrl;          // a newer OLAAF on GitHub
   bool blinkOn = true;                 // the update dot blinks
-  int updPollsStart = 0;
   int updPolls = 0;
   bool logOpen = false;      // the error log popover
   bool logBlinkOn = true;    // the error log dot blinks while there are entries nobody has looked at
@@ -484,8 +477,7 @@ struct State {
   double logR = 0, logB = 0; // the note's right and bottom edge (layout), where the popover hangs
   std::string logNote;       // what the last Save as / Send to support did
 
-  // The stereo meter while a stereo event plays
-  // undo / redo of the edits made here (tracks, folders and the selection as they were).
+  // Undo / redo of the edits made here (tracks, folders and the selection as they were).
   struct Snap {
     std::vector<Track> tracks;
     std::vector<Folder> folders;
@@ -558,10 +550,9 @@ struct State {
   std::string editKey;
   RECT tcRc{}, subRc{}, editRc{};
   HBRUSH editBrush = nullptr;
-  HFONT fTheme = nullptr, fCheck = nullptr, fClip = nullptr, fTitle = nullptr, fTitleThin = nullptr, fTag = nullptr,
-        fBody = nullptr, fBold = nullptr, fSmall = nullptr, fSec = nullptr, fMono = nullptr, fMonoBig = nullptr,
-        fMonoSmall = nullptr, fHead = nullptr, fWord = nullptr, fKey = nullptr, fName = nullptr, fTiny = nullptr,
-        fMicro = nullptr, fHero = nullptr;
+  HFONT fClip = nullptr, fTag = nullptr, fBody = nullptr, fBold = nullptr, fSmall = nullptr, fSec = nullptr,
+        fMono = nullptr, fMonoBig = nullptr, fMonoSmall = nullptr, fHead = nullptr, fWord = nullptr, fKey = nullptr,
+        fName = nullptr, fTiny = nullptr, fMicro = nullptr, fHero = nullptr;
 };
 
 // Creates the UI font (Mulish, or Red Hat Mono with `mono`; both embedded) at a layout size, scaled for the window.
@@ -574,11 +565,7 @@ HFONT makeFont(double px, bool bold, double scale, bool mono = false) {
 // Creates all the window's fonts for the current scale.
 void makeFonts(State *st) {
   double s = st->scale;
-  st->fTheme = makeFont(13, false, s);
-  st->fCheck = makeFont(12, true, s);
   st->fClip = makeFont(10, false, s);
-  st->fTitle = makeFont(18, true, s);
-  st->fTitleThin = makeFont(18, false, s);
   st->fTag = makeFont(10.5, false, s);
   st->fBody = makeFont(12.5, false, s);
   st->fBold = makeFont(13, true, s);
@@ -598,9 +585,9 @@ void makeFonts(State *st) {
 
 // Deletes the window's fonts.
 void freeFonts(State *st) {
-  HFONT *fs[] = {&st->fTheme, &st->fCheck, &st->fClip, &st->fTitle, &st->fTitleThin, &st->fTag,       &st->fBody,
-                 &st->fBold,  &st->fSmall, &st->fSec,  &st->fMono,  &st->fMonoBig,   &st->fMonoSmall, &st->fHead,
-                 &st->fWord,  &st->fKey,   &st->fName, &st->fTiny,  &st->fMicro,     &st->fHero};
+  HFONT *fs[] = {&st->fClip, &st->fTag,     &st->fBody,      &st->fBold, &st->fSmall, &st->fSec,
+                 &st->fMono, &st->fMonoBig, &st->fMonoSmall, &st->fHead, &st->fWord,  &st->fKey,
+                 &st->fName, &st->fTiny,    &st->fMicro,     &st->fHero};
   for (HFONT *f : fs) {
     if (*f) DeleteObject(*f);
     *f = nullptr;
@@ -1062,16 +1049,6 @@ int folderIndex(const Session &s, const std::string &key) {
   for (size_t i = 0; i < s.folders.size(); i++)
     if (s.folders[i].key == key) return (int)i;
   return -1;
-}
-
-// Returns the folder a track dropped on row ri goes into; an empty key means outside any folder.
-[[maybe_unused]] std::string folderOfRow(const State *st, int ri) {
-  if (ri < 0) return std::string();
-  if (ri >= (int)st->rows.size()) return std::string();
-  const Row &r = st->rows[(size_t)ri];
-  if (r.kind == 1) return r.folder;
-  if (r.kind == 0) return st->imp->session().tracks[(size_t)r.track].group;
-  return std::string();
 }
 
 // Returns the folder that moved tracks go into when dropped at `slot`, the line above row `slot`. Past the drop line
@@ -1606,10 +1583,7 @@ void logTick(State *st) {
 }
 
 // Returns the right edge of the brand (mark and name) at the top left.
-double brandRight(State *st, const Gfx &g) {
-  (void)st;
-  return 56 + std::max(60.0, std::min(90.0, g.width(st->fWord, "OLAAF")));
-}
+double brandRight(State *st, const Gfx &g) { return 56 + std::max(60.0, std::min(90.0, g.width(st->fWord, "OLAAF"))); }
 
 // Draws the OLAAF mark, the name and the version at the top left, centered on `mid`.
 void paintBrand(State *st, const Gfx &g, double mid) {
@@ -1732,14 +1706,11 @@ void paintTopBar(State *st, const Gfx &g) {
                 "  \xc2\xb7  AAF starts " + formatTC(s.firstClip(), s.fps) + "  \xc2\xb7  " + media + "  \xc2\xb7  " +
                 s.aafPath;
 
-  // The update button takes room first.
-  const double updW = 0; // (the update note sits by the OLAAF name)
   const std::vector<int> shown = shownReels(st);
   const int nReels = (int)shown.size();
   const char *plusTip =
       "Add AAFs (reels) to this import, each at its own timecode. Tracks with the same name share one "
       "REAPER track. 1, 2, 3\xe2\x80\xa6 or Shift + \xe2\x86\x90 / \xe2\x86\x92 switch between them.";
-  double nmW = 0;
   if (nReels > 1) {                  // one tab per AAF; the details below are the shown one's
     std::vector<std::string> labels; // the AAF names (as they are: different projects stay apart)
     std::vector<bool> over;
@@ -1768,8 +1739,8 @@ void paintTopBar(State *st, const Gfx &g) {
     // Why (2026-12-01, 1.0.1, commit 9cff7c1): with several AAFs and a moved timecode the header got too full and the
     // count and the switch ran under the Reset TC Offset button. The count goes first because the Import button says it
     // too, then the switch gets its short name, then it drops.
-    double room = avail - updW - (g.width(st->fSmall, "888 tracks in all") + 8) -
-                  (g.width(st->fSmall, "same tracks") + 16 + 8) - 12;
+    double room =
+        avail - (g.width(st->fSmall, "888 tracks in all") + 8) - (g.width(st->fSmall, "same tracks") + 16 + 8) - 12;
     bool fit = false;
     std::vector<std::string> shortL = reelShortLabels(labels);
     for (int pass = 0; pass < 2 && !fit; pass++) {
@@ -1809,7 +1780,7 @@ void paintTopBar(State *st, const Gfx &g) {
     bool scroll = false;
     {
       double all = tabsW(tf, use);
-      double tabsRoom = avail - updW - 2; // the tabs may use the room of the count and the switch
+      double tabsRoom = avail - 2; // the tabs may use the room of the count and the switch
       if (all > tabsRoom) {
         scroll = true;
         auto tabW = [&](int k) { return g.width(tf, use[(size_t)k]) + 20 + (k == cur ? xW : 0) + gap; };
@@ -1906,19 +1877,18 @@ void paintTopBar(State *st, const Gfx &g) {
         x += mw + 4;
       }
     }
-    nmW = x - x0;
   } else {
     // Name: the largest type that fits, else shortened (room for the + of the reels).
     const double plusW = 26;
     HFONT nf = st->fHead;
     for (HFONT f : {st->fHead, st->fBold, st->fName, st->fTiny, st->fMicro}) {
       nf = f;
-      if (g.width(f, name) <= avail - updW - plusW) break;
+      if (g.width(f, name) <= avail - plusW) break;
     }
     bool cut = false;
-    std::vector<std::string> nl = fitLines(g, nf, name, avail - updW - plusW, 1, &cut);
+    std::vector<std::string> nl = fitLines(g, nf, name, avail - plusW, 1, &cut);
     std::string nameShown = nl.empty() ? name : nl[0];
-    nmW = g.width(nf, nameShown) + 4;
+    const double nmW = g.width(nf, nameShown) + 4;
     g.text(nf, kInk, nameShown, x0, mid - 20, x0 + nmW, mid + 1, DT_LEFT);
     addHit(st, x0, mid - 20, x0 + nmW, mid, H_NONE, 0, st->headTip.c_str());
     if (st->host && st->host->addReels) {
@@ -1926,7 +1896,6 @@ void paintTopBar(State *st, const Gfx &g) {
       g.rbox(px, mid - 19, px + 20, mid - 1, 9, kLine, kFace);
       g.text(st->fBody, kMute, "+", px, mid - 20, px + 20, mid - 1, DT_CENTER);
       addHit(st, px - 2, mid - 21, px + 22, mid + 1, H_REEL_ADD, 0, plusTip);
-      nmW += plusW;
     }
   }
 
@@ -2455,7 +2424,6 @@ void paintArrange(State *st, const Gfx &g) {
   // At the right end of the ruler: play, automation view and zoom.
   {
     double bx = kR - 8, by0 = ry + 5, by1 = ry + kRuler - 5;
-    double cw = 0;
     g.fill(kR - 356, ry, kR - 1, kLT - 1, theme().track);
     {
       bool pl = st->playTL;
@@ -2474,7 +2442,7 @@ void paintArrange(State *st, const Gfx &g) {
     button(st, g, bx - 84, by0, bx - 62, by1, "\xe2\x88\x92", H_ZOOM_OUT, 0,
            "Zoom out (- key, or Alt / Option + mouse wheel).");
     const char *lab = "Automation";
-    cw = g.width(st->fSmall, lab);
+    const double cw = g.width(st->fSmall, lab);
     double ax = bx - 96 - cw - 20;
     double cy = (by0 + by1) / 2;
     if (opt.showAutomation) {
@@ -2540,13 +2508,12 @@ void paintArrange(State *st, const Gfx &g) {
                     : "Close the folder (Alt / Option-click: all folders). Its tracks still import.");
       if (closed) { // its events, small, so the folder's content stays readable
         COLORREF fc = f.color ? rgbToRef(f.color) : kMute;
-        double spp2 = st->viewLen / (kTlr - kTlx);
         for (auto &t : s.tracks)
           if (inside(t) && t.import)
             for (auto &c : t.clips) {
               if (c.excluded) continue;
-              double x0 = std::max((double)kTlx, kTlx + (c.pos - st->viewStart) / spp2);
-              double x1 = std::min((double)kTlr, kTlx + (c.pos + c.len - st->viewStart) / spp2);
+              double x0 = std::max((double)kTlx, kTlx + (c.pos - st->viewStart) / spp);
+              double x1 = std::min((double)kTlr, kTlx + (c.pos + c.len - st->viewStart) / spp);
               if (x1 > x0)
                 g.fill(x0, y + kRowH / 2.0 - 4, std::max(x0 + 1, x1), y + kRowH / 2.0 + 4, mixColor(fc, kPanel, 0.35));
             }
@@ -4054,7 +4021,6 @@ bool isEditHit(int id) {
   case H_DEST_MATCHALL:
   case H_DEST_PICK:
   case H_EV_SWAP:
-  case H_TRACK_SWAP:
   case H_RULES_SORT:
   case H_REMOVE_EMPTY:
   case H_TRACK_STEREO:
@@ -4129,8 +4095,6 @@ void swapTrack(State *st, int idx) {
   st->edited = true;
   if (st->playClip || st->playTL) stopPlay(st);
 }
-
-void pushUndo(State *st);
 
 // L+R: combines an .L / .R pair into one stereo track, or splits it again (an undo step is pushed before).
 void toggleStereo(State *st, int idx) {
@@ -4352,7 +4316,6 @@ void clipMenu(State *st, POINT screen, int clipId) {
   Session &s = st->imp->session();
   Clip *c = st->imp->findClip(clipId);
   if (!c || !st->host) return;
-  const char *showIn = kShowIn;
   std::vector<int> media; // each file once (a stereo pair: two)
   for (auto &src : c->sources)
     if (src.media >= 0 && src.media < (int)s.media.size() &&
@@ -4369,12 +4332,12 @@ void clipMenu(State *st, POINT screen, int clipId) {
     menuAdd(m, idDis++, name + side, false);
     if (md.kind == MediaKind::Embedded) {
       menuAdd(m, idDis++, "Inside the AAF (written out as a file on import)", false);
-      menuAdd(m, 100 + (int)k, std::string(showIn).replace(0, 4, "Show the AAF"), true);
+      menuAdd(m, 100 + (int)k, std::string(kShowIn).replace(0, 4, "Show the AAF"), true);
     } else if (!md.foundPath.empty()) {
       menuAdd(m, idDis++, shortPath(md.foundPath, 90), false);
       std::string why = st->peaks.why(media[k]);
       if (!why.empty()) menuAdd(m, idDis++, "No waveform: " + why, false);
-      menuAdd(m, 100 + (int)k, std::string(showIn) + (k == 0 ? "\tShift+F" : ""), true);
+      menuAdd(m, 100 + (int)k, std::string(kShowIn) + (k == 0 ? "\tShift+F" : ""), true);
       menuAdd(m, 200 + (int)k, std::string("Copy the file path") + (k == 0 ? "\tShift+C" : ""), true);
     } else {
       menuAdd(m, idDis++, "Missing: " + shortPath(uriToPath(md.originalUri), 80), false);
@@ -5150,7 +5113,7 @@ void click(State *st, int x, int y, bool shift) {
   case H_FROW_RENAME: {
     const Folder &f = s.folders[(size_t)h->idx];
     RECT r = h->r;
-    RECT nr = devRect(st, kL + 26, (r.top - st->oy) / st->scale - 0, kL + kHdr - 32, (r.bottom - st->oy) / st->scale);
+    RECT nr = devRect(st, kL + 26, (r.top - st->oy) / st->scale, kL + kHdr - 32, (r.bottom - st->oy) / st->scale);
     startEdit(st, 2, nr, f.name, f.key);
     return;
   }
@@ -5182,13 +5145,6 @@ void click(State *st, int x, int y, bool shift) {
       break;
     }
   case H_FADES: opt.fades = !opt.fades; break;
-  case H_GAIN: // items -> track envelope -> off -> items
-    if (opt.clipGain && !opt.clipGainToTrack) opt.clipGainToTrack = true;
-    else if (opt.clipGain) {
-      opt.clipGain = false;
-      opt.clipGainToTrack = false;
-    } else opt.clipGain = true;
-    break;
   case H_SHOW_AUTO: opt.showAutomation = !opt.showAutomation; break;
   case H_OPTS:
     st->optsOpen = !st->optsOpen;
@@ -5388,7 +5344,6 @@ void click(State *st, int x, int y, bool shift) {
     if (st->playClip) stopPlay(st);
     break;
   }
-  case H_TRACK_SWAP: swapTrack(st, h ? h->idx : -1); break;
   case H_TRACK_STEREO: toggleStereo(st, h ? h->idx : -1); break;
   case H_HELP_CLOSE: st->helpOpen = false; break;
   case H_HELP_MANUAL:
@@ -5544,8 +5499,6 @@ void click(State *st, int x, int y, bool shift) {
     st->tcMinus = false;
     st->tip = "Back at the AAF's own timecode.";
     break;
-  case H_TC_PLUS: st->tcMinus = false; break;
-  case H_TC_MINUS: st->tcMinus = true; break;
   case H_TC_VALUE: startEdit(st, 1, st->tcRc, formatTC(s.firstClip() + tcOffset(st), s.fps)); return;
   case H_TC_CURSOR: {
     if (st->host->editCursor) {
@@ -5609,7 +5562,6 @@ int posAtY(State *st, int y) {
 }
 
 // Stops listening; the timeline playhead goes back to where it started, as in REAPER.
-void stopPlay(State *st);
 void stopPlay(State *st) {
   if ((st->playClip || st->playTL) && st->host && st->host->stopPreview) st->host->stopPreview();
   if (st->playTL) st->playhead = st->playFrom; // back to where it started, as in REAPER
@@ -6038,14 +5990,6 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_TIMER:
-    if (st && wp == kTipTimer) {
-      KillTimer(hwnd, kTipTimer);
-      if (st->tip) {
-        st->tipVisible = true;
-        InvalidateRect(hwnd, NULL, FALSE);
-      }
-      return 0;
-    }
     if (st && wp == kBlinkTimer) {
       st->blinkOn = !st->blinkOn;
       InvalidateRect(hwnd, NULL, FALSE);
@@ -6407,8 +6351,6 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         st->tip = st->tipHold.c_str();
       } else st->tip = nullptr;
       st->hoverRow = hr;
-      st->tipVisible = false;
-      KillTimer(hwnd, kTipTimer);
       InvalidateRect(hwnd, NULL, FALSE);
     }
     return 0;
@@ -6502,7 +6444,6 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     if (g_open == st) g_open = nullptr;
     KillTimer(hwnd, kPeakTimer);
-    KillTimer(hwnd, kTipTimer);
     KillTimer(hwnd, kUpdTimer);
     KillTimer(hwnd, kBlinkTimer);
     KillTimer(hwnd, kLogTimer);
@@ -6764,7 +6705,6 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
   if (getenv("OLAAF_TIP")) {
     st.tip =
         "Where the AAF lands in REAPER. In the AAF it starts at 00:00:00:00. Click and type HH:MM:SS:FF or just the digits; Return applies, Esc cancels.";
-    st.tipVisible = true;
     st.mouseLX = 640;
     st.mouseLY = 40;
   }
@@ -7113,7 +7053,7 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetTimer(hwnd, kBlinkTimer, 700, NULL);
         InvalidateRect(hwnd, NULL, FALSE);
       }
-      if (u != 0 || ++st->updPollsStart > 20) KillTimer(hwnd, kUpdTimer);
+      if (u != 0 || ++st->updPolls > 20) KillTimer(hwnd, kUpdTimer);
     } else if (wp == kDlTimer) updatePoll(st);
     else if (wp == kBlinkTimer) {
       st->blinkOn = !st->blinkOn;

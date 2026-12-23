@@ -296,7 +296,6 @@ std::vector<LogEntry> errorLogEntries() {
   return out;
 }
 int errorLogCount() { return (int)errorLogEntries().size(); }
-int errorLogUnseen() { return getenv("OLAAF_LOGSEEN") ? 0 : errorLogCount(); }
 int errorLogUnseenSerious() {
   int n = 0;
   if (!getenv("OLAAF_LOGSEEN"))

@@ -491,7 +491,6 @@ static bool movStartTimecode(const std::string &path, double *seconds) {
     bool isTc = false;
     uint32_t timescale = 0, frameDur = 0, chunkOff = 0;
     uint64_t chunkOff64 = 0;
-    int nFrames = 0;
     std::function<void(const char *, size_t, size_t)> walk = [&](const char *tt, size_t aa, size_t bb) {
       if (!memcmp(tt, "mdia", 4) || !memcmp(tt, "minf", 4) || !memcmp(tt, "stbl", 4)) each(aa, bb, walk);
       else if (!memcmp(tt, "hdlr", 4) && aa + 12 <= bb) isTc = isTc || !memcmp(&m[aa + 8], "tmcd", 4);
@@ -501,7 +500,6 @@ static bool movStartTimecode(const std::string &path, double *seconds) {
           size_t d = e + 8 + 8; // after size, format, 6 reserved + 2 data reference index
           timescale = be32(&m[d + 8]);
           frameDur = be32(&m[d + 12]);
-          nFrames = m[d + 16];
         }
       } else if (!memcmp(tt, "stco", 4) && aa + 12 <= bb && be32(&m[aa + 4]) > 0) chunkOff = be32(&m[aa + 8]);
       else if (!memcmp(tt, "co64", 4) && aa + 16 <= bb && be32(&m[aa + 4]) > 0) chunkOff64 = be64(&m[aa + 8]);
@@ -514,7 +512,6 @@ static bool movStartTimecode(const std::string &path, double *seconds) {
     if (fread(fr, 1, 4, f.get()) != 4) return;
     double frame = be32(fr);
     *seconds = frame * frameDur / timescale;
-    (void)nFrames;
     found = true;
   });
   return found;
@@ -542,7 +539,6 @@ public:
             const std::string &desc) {
     f_.reset(openUtf8(path, "wb"));
     if (!f_) return false;
-    ch_ = ch;
     ba_ = ch * bits / 8;
     put("RIFF", 4);
     u32(0);
@@ -665,7 +661,7 @@ private:
     u32((uint32_t)(v >> 32));
   }
   FilePtr f_;
-  int ch_ = 1, ba_ = 3;
+  int ba_ = 3;
   uint64_t bytes_ = 0;
   int64_t dataSizePos_ = 0;
 };

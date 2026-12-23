@@ -130,7 +130,6 @@ bool AafFile::load(const std::string &path, const ReadOptions &opt, Session *s, 
   AAFI_foreachAudioEssenceFile(a, ef) {
     Media m;
     m.name = ef->name ? ef->name : "";
-    m.uniqueName = ef->unique_name ? ef->unique_name : m.name;
     m.originalUri = ef->original_file_path ? ef->original_file_path : "";
     if (ef->usable_file_path) m.foundPath = ef->usable_file_path;
     m.kind = ef->is_embedded ? MediaKind::Embedded : kindFromUri(m.originalUri);
