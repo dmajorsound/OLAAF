@@ -10,6 +10,7 @@
 
 #include "../../core/util.h"
 #include "../theme.h"
+#include "../system_open.h"
 #include "../update.h"
 #include "colors.h"
 #include "file_dialogs.h"

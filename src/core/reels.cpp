@@ -5,6 +5,7 @@
 // into one (see reels.h).
 
 #include "reels.h"
+#include "envelope.h"
 #include "util.h"
 
 #include <algorithm>
@@ -149,39 +150,24 @@ bool reelsBelongTogether(const std::vector<Session> &reels, std::string *why) {
   return true;
 }
 
-// Returns the value of an envelope at a time, with straight lines between the points and the first or last value
-// outside them. An empty envelope has the value `def`.
-static double envValue(const std::vector<GainPoint> &env, double t, double def) {
-  if (env.empty()) return def;
-  if (t <= env.front().time) return env.front().gain;
-  if (t >= env.back().time) return env.back().gain;
-  for (size_t i = 1; i < env.size(); i++)
-    if (env[i].time >= t) {
-      double a = env[i - 1].time, b = env[i].time;
-      double f = b > a ? (t - a) / (b - a) : 1.0;
-      return env[i - 1].gain + (env[i].gain - env[i - 1].gain) * f;
-    }
-  return def;
-}
-
 // One reel's part of a shared track: its automation only counts between its start and end.
 struct EnvPart {
   double start = 0, end = 0;
-  std::vector<GainPoint> vol, pan;
+  Envelope vol, pan;
   double volume = 1, pan0 = 0;
 };
 
 // Joins the reels' automation on one shared track: each reel contributes its points inside its own time, framed by
 // its values at its start and end, so it cannot change the level or pan of another reel.
-static std::vector<GainPoint> joinParts(const std::vector<EnvPart> &parts, bool pan) {
-  std::vector<GainPoint> out;
+static Envelope joinParts(const std::vector<EnvPart> &parts, bool pan) {
+  Envelope out;
   for (auto &p : parts) {
-    const std::vector<GainPoint> &env = pan ? p.pan : p.vol;
+    const Envelope &env = pan ? p.pan : p.vol;
     double def = pan ? p.pan0 : p.volume;
-    out.push_back({p.start, envValue(env, p.start, def)});
+    out.push_back({p.start, envelopeAt(env, p.start, def)});
     for (auto &pt : env)
       if (pt.time > p.start && pt.time < p.end) out.push_back(pt);
-    out.push_back({p.end, envValue(env, p.end, def)});
+    out.push_back({p.end, envelopeAt(env, p.end, def)});
   }
   std::stable_sort(out.begin(), out.end(), [](const GainPoint &a, const GainPoint &b) { return a.time < b.time; });
   return out;

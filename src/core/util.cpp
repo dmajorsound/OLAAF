@@ -4,16 +4,18 @@
 // The helpers declared in util.h. All file system access goes through std::filesystem with UTF-8 paths, so names with
 // umlauts and other non-ASCII characters work on Windows too.
 
-#include <cstdlib>
-#include <vector>
 #include "util.h"
 
+#include "wide.h"
+
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
-#include <chrono>
+#include <vector>
 #ifdef _WIN32
 #include <process.h>
 #else
@@ -94,6 +96,11 @@ bool fileExists(const std::string &path) {
   return !path.empty() && fs::is_regular_file(P(path), ec);
 }
 
+bool folderExists(const std::string &path) {
+  std::error_code ec;
+  return !path.empty() && fs::is_directory(P(path), ec);
+}
+
 // Reads a file's size and last write time. The time is only compared with earlier stamps of the same file, so its
 // unit does not matter.
 bool fileStamp(const std::string &path, uint64_t *size, int64_t *changed) {
@@ -105,6 +112,34 @@ bool fileStamp(const std::string &path, uint64_t *size, int64_t *changed) {
   *size = (uint64_t)sz;
   *changed = (int64_t)t.time_since_epoch().count();
   return true;
+}
+
+// Opens a file with a UTF-8 path. On Windows the path and mode are converted to wide characters, because fopen there
+// expects the local code page.
+FILE *openUtf8(const std::string &path, const char *mode) {
+#ifdef _WIN32
+  return _wfopen(olWide(path).c_str(), olWide(mode).c_str());
+#else
+  return fopen(path.c_str(), mode);
+#endif
+}
+
+bool readWholeFile(const std::string &path, std::string *text) {
+  text->clear();
+  FILE *f = openUtf8(path, "rb");
+  if (!f) return false;
+  char part[65536];
+  size_t n;
+  while ((n = fread(part, 1, sizeof(part), f)) > 0) text->append(part, n);
+  fclose(f);
+  return true;
+}
+
+bool writeWholeFile(const std::string &path, const std::string &text) {
+  FILE *f = openUtf8(path, "wb");
+  if (!f) return false;
+  const bool written = fwrite(text.data(), 1, text.size(), f) == text.size();
+  return fclose(f) == 0 && written;
 }
 
 // Renames a file or folder. Returns false on any error instead of throwing.
@@ -143,6 +178,14 @@ void trimFolder(const std::string &dir, uint64_t maxBytes) {
   }
 }
 
+unsigned long processId() {
+#ifdef _WIN32
+  return (unsigned long)_getpid();
+#else
+  return (unsigned long)getpid();
+#endif
+}
+
 // Returns "<system temp>/OLAAF-<process id>". The process id keeps two running REAPERs apart; "" when the system has
 // no temp folder.
 // Why (2026-12-09, 1.0.3, commit 302f448): waveforms and unpacked audio used to stay in REAPER's resource folder; now
@@ -151,12 +194,7 @@ std::string sessionTempFolder() {
   std::error_code ec;
   fs::path t = fs::temp_directory_path(ec);
   if (ec || t.empty()) return "";
-#ifdef _WIN32
-  unsigned long pid = (unsigned long)_getpid();
-#else
-  unsigned long pid = (unsigned long)getpid();
-#endif
-  return (t / ("OLAAF-" + std::to_string(pid))).u8string();
+  return (t / ("OLAAF-" + std::to_string(processId()))).u8string();
 }
 
 // Deletes the OLAAF-* folders in the system temp folder whose newest file is more than a day old. A folder in use by
@@ -206,7 +244,7 @@ std::vector<std::string> listFiles(const std::string &dir) {
 bool makeDirs(const std::string &path) {
   std::error_code ec;
   fs::create_directories(P(path), ec);
-  return fs::is_directory(P(path), ec);
+  return folderExists(path);
 }
 
 // Copies a file over an existing one. Returns false on any error.
@@ -310,6 +348,11 @@ std::string joinText(const std::vector<std::string> &parts, const std::string &s
   std::string out;
   for (size_t i = 0; i < parts.size(); i++) out += (i ? separator : std::string()) + parts[i];
   return out;
+}
+
+uint64_t textHash(const std::string &text, uint64_t hash) {
+  for (unsigned char c : text) hash = (hash ^ c) * 1099511628211ull;
+  return hash;
 }
 
 // printf-style formatting into a std::string. Longer results are cut at 4095 characters, which is plenty for names,

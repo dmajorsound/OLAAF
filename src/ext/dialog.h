@@ -3,9 +3,10 @@
 //
 // The OLAAF windows: the start window and the import dialog with its track list, colors, timeline preview, listening
 // and import options. The dialog knows nothing about REAPER's API; everything it needs from REAPER comes through the
-// DialogHost functions, which main.cpp fills in.
+// DialogHost functions, which reaper/host.cpp fills in.
 
 #pragma once
+#include "../core/envelope.h"
 #include "../core/importer.h"
 
 #include <functional>
@@ -42,12 +43,12 @@ struct MixEvent {
   int side = 0;  // as PreviewPart
   int chan = -1; // as PreviewPart
   // The track's fader and pan as they come into REAPER (pan -1 left to +1 right, balance as REAPER's default), and
-  // their automation as (absolute time, value) pairs. Without automation the constant value applies.
+  // their automation (absolute times). Without automation the constant value applies.
   double vol = 1.0, pan = 0.0;
-  std::shared_ptr<const std::vector<std::pair<double, double>>> volEnv, panEnv;
+  std::shared_ptr<const Envelope> volEnv, panEnv;
 };
 
-// The REAPER services the dialog needs, provided by main.cpp, which owns the REAPER API. Keeping them behind
+// The REAPER services the dialog needs, provided by reaper/host.cpp, which uses the REAPER API. Keeping them behind
 // functions lets the dialog be drawn in tests without REAPER.
 struct DialogHost {
   // Picks a color and picks a file, with REAPER's own dialogs; returns false on Cancel.

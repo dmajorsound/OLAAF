@@ -9,6 +9,7 @@
 #include <cmath>
 #include <vector>
 
+#include "../../core/envelope.h"
 #include "../dialog.h"
 #include "../round.h"
 #include "../theme.h"
@@ -18,21 +19,6 @@
 #include "state.h"
 
 namespace olaaf {
-
-// Returns the value of an automation line at time t, in a straight line between its points; `def` without points.
-// Used for the volume (dB scale, -60 to +12) and pan lines drawn over a lane, as they would be imported.
-static double lerpEnv(const std::vector<GainPoint> &env, double t, double def) {
-  if (env.empty()) return def;
-  if (t <= env.front().time) return env.front().gain;
-  if (t >= env.back().time) return env.back().gain;
-  for (size_t i = 1; i < env.size(); i++)
-    if (t <= env[i].time) {
-      double a = env[i - 1].time, b = env[i].time;
-      double f = b > a ? (t - a) / (b - a) : 1.0;
-      return env[i - 1].gain + (env[i].gain - env[i - 1].gain) * f;
-    }
-  return def;
-}
 
 // Draws a track's automation over its lane. `mask`: 1 volume, 2 pan. `always` draws the pan line even when the track
 // sits in the center (P on that track).
@@ -50,7 +36,7 @@ void paintAutomation(State *st, const Gfx &g, const Track &tr, double y, double 
   for (double x = kTlx + 1; x <= kTlr - 1; x += 2) {
     double t = st->viewStart + (x - kTlx) * spp;
     double v = volY(st->imp->trackVolumeAt(tr, t, opt));
-    double pn = (top + bot) / 2 - lerpEnv(tr.panEnv, t, tr.pan) * (bot - top) / 2;
+    double pn = (top + bot) / 2 - envelopeAt(tr.panEnv, t, tr.pan) * (bot - top) / 2;
     if (px >= 0) {
       if (mask & 1) g.line(px, pv, x, v, kBlue);
       if (hasPan) g.line(px, pp, x, pn, panC);
@@ -68,7 +54,7 @@ void paintAutomation(State *st, const Gfx &g, const Track &tr, double y, double 
       double lx = -1, lv = 0;
       for (double x = std::max(x0, kTlx + 1); x <= std::min(x1, kTlr - 1); x += 2) {
         double t = st->viewStart + (x - kTlx) * spp - c.pos;
-        double v = volY(c.gain * lerpEnv(c.gainEnv, t, 1.0));
+        double v = volY(c.gain * envelopeAt(c.gainEnv, t, 1.0));
         if (lx >= 0) g.line(lx, lv, x, v, kInk);
         lx = x;
         lv = v;

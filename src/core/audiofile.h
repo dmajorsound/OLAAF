@@ -95,7 +95,4 @@ bool convertToBwf(const std::string &src, const PcmInfo &in, const std::string &
 bool interleaveToBwf(const std::vector<std::string> &srcs, const std::vector<PcmInfo> &ins, const std::string &dst,
                      int64_t timeReference, const std::string &description, std::string *error);
 
-// Opens a file with a UTF-8 path on every platform (Windows needs the wide-character API for that).
-FILE *openUtf8(const std::string &path, const char *mode);
-
 } // namespace olaaf

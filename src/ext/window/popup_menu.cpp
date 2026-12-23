@@ -17,10 +17,7 @@ namespace olaaf {
 void menuAdd(HMENU m, int id, const std::string &text, bool enabled) {
   int pos = GetMenuItemCount(m);
 #ifdef _WIN32
-  int n = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, NULL, 0);
-  std::vector<wchar_t> w((size_t)std::max(1, n));
-  MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, w.data(), n);
-  InsertMenuW(m, (UINT)pos, MF_BYPOSITION | MF_STRING | (enabled ? 0 : MF_GRAYED), (UINT_PTR)id, w.data());
+  InsertMenuW(m, (UINT)pos, MF_BYPOSITION | MF_STRING | (enabled ? 0 : MF_GRAYED), (UINT_PTR)id, olWide(text).c_str());
 #else
   InsertMenu(m, pos, MF_BYPOSITION | MF_STRING | (enabled ? 0 : MF_GRAYED), (UINT_PTR)id, text.c_str());
   if (!enabled) EnableMenuItem(m, id, MF_BYCOMMAND | MF_GRAYED);

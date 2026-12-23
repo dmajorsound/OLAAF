@@ -48,14 +48,7 @@ void toggleTimeline(State *st) {
     if (!tr.import) continue;
     if (!st->solo.empty() && !st->solo.count(tr.uid)) continue; // solo
     // The track's level and pan as they come into REAPER, with their automation.
-    auto envOf = [](const std::vector<GainPoint> &env) {
-      std::shared_ptr<const std::vector<std::pair<double, double>>> out;
-      if (env.empty()) return out;
-      auto v = std::make_shared<std::vector<std::pair<double, double>>>();
-      for (auto &p : env) v->push_back({p.time, p.gain});
-      out = v;
-      return out;
-    };
+    auto envOf = [](const Envelope &env) { return env.empty() ? nullptr : std::make_shared<const Envelope>(env); };
     auto volEnv = envOf(tr.volEnv), panEnv = envOf(tr.panEnv);
     bool combined = tr.isCombined();
     for (auto &c : tr.clips) {

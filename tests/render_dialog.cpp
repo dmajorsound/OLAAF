@@ -18,6 +18,7 @@
 #include "../src/core/util.h"
 #include "../src/ext/theme.h"
 #include "../src/ext/errorlog.h"
+#include "../src/ext/system_open.h"
 #include "../third_party/reaper-sdk/WDL/swell/swell.h"
 
 // windows.h and SWELL define min and max as macros, which would break std::min / std::max.

@@ -87,13 +87,6 @@ void PeakCache::setDiskFolder(const std::string &dir) {
   if (!dir.empty()) trimFolder(dir, 2000ull << 20); // keeps the newest 2 GB
 }
 
-// The 64-bit FNV-1a hash of a path, for the waveform file names.
-static uint64_t fnv64(const std::string &s) {
-  uint64_t h = 1469598103934665603ull;
-  for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
-  return h;
-}
-
 // The first bytes of every waveform file, with a format version.
 static const char kPeakMagic[8] = {'O', 'L', 'P', 'K', '0', '0', '0', '1'};
 
@@ -101,7 +94,7 @@ static const char kPeakMagic[8] = {'O', 'L', 'P', 'K', '0', '0', '0', '1'};
 static std::string diskName(const std::string &path) {
   std::lock_guard<std::mutex> l(g_diskMu);
   if (g_diskDir.empty()) return "";
-  return joinPath(g_diskDir, strprintf("%016llx.olpk", (unsigned long long)fnv64(path)));
+  return joinPath(g_diskDir, strprintf("%016llx.olpk", (unsigned long long)textHash(path)));
 }
 
 // Loads a saved waveform. Returns nullptr when there is none, when it belongs to another file with the same hash,

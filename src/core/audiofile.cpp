@@ -26,21 +26,6 @@
 
 namespace olaaf {
 
-// Opens a file with a UTF-8 path. On Windows the path and mode are converted to wide characters, because fopen there
-// expects the local code page.
-FILE *openUtf8(const std::string &path, const char *mode) {
-#if defined(_WIN32)
-  int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
-  std::wstring w(n, 0);
-  MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], n);
-  wchar_t wm[8] = {0};
-  for (int i = 0; mode[i] && i < 7; i++) wm[i] = mode[i];
-  return _wfopen(w.c_str(), wm);
-#else
-  return fopen(path.c_str(), mode);
-#endif
-}
-
 // Closes a FILE when a FilePtr goes out of scope, so that early returns cannot leak open files.
 struct FileCloser {
   void operator()(FILE *f) const {

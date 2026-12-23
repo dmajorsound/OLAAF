@@ -15,6 +15,8 @@
 
 #include <string>
 
+#include "../core/wide.h"
+
 namespace olaaf {
 
 // Text in OLAAF is UTF-8. Windows needs it as UTF-16 (the plain DrawText / SetWindowText take the ANSI code page and
@@ -22,24 +24,6 @@ namespace olaaf {
 // Why (2026-11-22, bug, commit 9605c30): drawing UTF-8 with the narrow Windows calls garbled dashes, dots, arrows and
 // the minus sign.
 #ifdef _WIN32
-// Converts UTF-8 to UTF-16 for the Windows API.
-inline std::wstring olWide(const char *s) {
-  int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-  std::wstring w(n > 0 ? (size_t)n : 1, L'\0');
-  if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s, -1, &w[0], n);
-  if (!w.empty() && w.back() == L'\0') w.pop_back();
-  return w;
-}
-
-// Converts UTF-16 from the Windows API to UTF-8.
-inline std::string olNarrow(const wchar_t *w) {
-  int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-  std::string s(n > 0 ? (size_t)n : 1, '\0');
-  if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, NULL, NULL);
-  s.pop_back(); // the closing zero
-  return s;
-}
-
 // Draws UTF-8 text with DrawText's formatting flags.
 inline int olDrawText(HDC dc, const char *s, RECT *rc, UINT fmt) {
   std::wstring w = olWide(s);

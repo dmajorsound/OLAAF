@@ -45,7 +45,4 @@ void openInstaller(const std::string &path);
 // Opens a GitHub page in the browser (only github.com addresses).
 void openWebPage(const std::string &url);
 
-// Shows the file in the Finder (macOS), Explorer (Windows) or the file manager (Linux), selected.
-void revealInFileBrowser(const std::string &path);
-
 } // namespace olaaf

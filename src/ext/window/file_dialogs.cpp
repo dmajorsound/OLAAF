@@ -1,13 +1,15 @@
 // OLAAF - AAF import for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The system's own dialogs for choosing a folder and for saving a text file.
+// The system's own dialogs for choosing AAFs or a folder and for saving a text file.
 
 #include "file_dialogs.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "../../core/util.h"
 #include "../theme.h"
@@ -20,6 +22,37 @@
 #endif
 
 namespace olaaf {
+
+// Asks for AAFs, several at once. Both choosers answer GetOpenFileName style: one path, or the folder followed by the
+// names, each closed with a zero, and an empty one at the end.
+std::vector<std::string> pickAafs(HWND parent, const char *title) {
+  std::vector<std::string> parts;
+#ifdef _WIN32
+  const std::wstring wtitle = olWide(title);
+  std::vector<wchar_t> answer(65536, 0);
+  OPENFILENAMEW ofn;
+  memset(&ofn, 0, sizeof(ofn));
+  ofn.lStructSize = sizeof(ofn);
+  ofn.hwndOwner = parent;
+  ofn.lpstrFilter = L"AAF files (*.aaf)\0*.aaf\0All files\0*.*\0\0";
+  ofn.lpstrFile = answer.data();
+  ofn.nMaxFile = (DWORD)answer.size();
+  ofn.lpstrTitle = wtitle.c_str();
+  ofn.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
+  if (!GetOpenFileNameW(&ofn)) return {};
+  for (const wchar_t *part = answer.data(); *part; part += wcslen(part) + 1) parts.push_back(olNarrow(part));
+#else
+  (void)parent;
+  char *answer = BrowseForFiles(title, NULL, NULL, true, "AAF files (*.aaf)\0*.aaf\0\0");
+  if (!answer) return {};
+  for (const char *part = answer; *part; part += strlen(part) + 1) parts.push_back(part);
+  free(answer);
+#endif
+  if (parts.size() < 2) return parts;
+  std::vector<std::string> files;
+  for (size_t i = 1; i < parts.size(); i++) files.push_back(joinPath(parts[0], parts[i]));
+  return files;
+}
 
 // Shows the system's folder chooser (SWELL's on macOS and Linux, the shell's on Windows). Returns false on Cancel.
 // `start` is where it opens; Windows' chooser ignores it.

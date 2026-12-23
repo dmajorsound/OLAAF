@@ -24,12 +24,11 @@ namespace olaaf {
 // Returns a folder name for an AAF's unpacked embedded audio: a hash of its path, size and date, so a changed AAF
 // gets a new folder.
 std::string embeddedCacheName(const std::string &aafPath) {
-  uint64_t size = 0, h = 1469598103934665603ull;
+  uint64_t size = 0;
   int64_t changed = 0;
   fileStamp(aafPath, &size, &changed);
-  for (unsigned char c : lower(aafPath) + strprintf("|%llu|%lld", (unsigned long long)size, (long long)changed))
-    h = (h ^ c) * 1099511628211ull;
-  return strprintf("%016llx", (unsigned long long)h);
+  const std::string stamp = strprintf("|%llu|%lld", (unsigned long long)size, (long long)changed);
+  return strprintf("%016llx", (unsigned long long)textHash(lower(aafPath) + stamp));
 }
 
 // Counts the embedded files that have no preview file yet, and their size in bytes (for the question whether to
@@ -56,18 +55,13 @@ std::string Importer::extractEmbeddedPreview(int media, const std::string &dir) 
 // Uses an earlier, complete unpacking: index.txt has one line per embedded file, "media index <tab> file name". Only
 // when every embedded file is listed and still there are the paths taken over.
 bool Importer::loadEmbeddedCache(const std::string &dir) {
-  FILE *f = openUtf8(joinPath(dir, "index.txt"), "rb");
-  if (!f) return false;
+  std::string index;
+  if (!readWholeFile(joinPath(dir, "index.txt"), &index)) return false;
   std::map<int, std::string> got;
-  char line[4096];
-  while (fgets(line, sizeof(line), f)) {
-    char *tab = strchr(line, '\t');
-    if (!tab) continue;
-    std::string name = tab + 1;
-    while (!name.empty() && (name.back() == '\n' || name.back() == '\r')) name.pop_back();
-    got[atoi(line)] = joinPath(dir, name);
+  for (const std::string &line : splitText(index, '\n')) {
+    const size_t tab = line.find('\t');
+    if (tab != std::string::npos) got[atoi(line.c_str())] = joinPath(dir, line.substr(tab + 1));
   }
-  fclose(f);
   for (size_t i = 0; i < s_.media.size(); i++)
     if (s_.media[i].kind == MediaKind::Embedded && (!got.count((int)i) || !fileExists(got[(int)i]))) return false;
   for (size_t i = 0; i < s_.media.size(); i++)
@@ -83,11 +77,7 @@ void Importer::saveEmbeddedCache(const std::string &dir) const {
     if (s_.media[i].foundPath.empty()) return; // not complete: no index
     text += strprintf("%d\t", (int)i) + baseName(s_.media[i].foundPath) + "\n";
   }
-  if (text.empty()) return;
-  if (FILE *f = openUtf8(joinPath(dir, "index.txt"), "wb")) {
-    fwrite(text.data(), 1, text.size(), f);
-    fclose(f);
-  }
+  if (!text.empty()) writeWholeFile(joinPath(dir, "index.txt"), text);
 }
 
 // ---- Linked files ----

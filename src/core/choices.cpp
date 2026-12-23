@@ -18,22 +18,12 @@
 
 namespace olaaf {
 
-// The 64-bit FNV-1a hash: short, fast and stable across platforms and runs, which is all a file name or a fingerprint
-// needs.
-static uint64_t fnv(const std::string &s, uint64_t h = 1469598103934665603ull) {
-  for (unsigned char c : s) {
-    h ^= c;
-    h *= 1099511628211ull;
-  }
-  return h;
-}
-
 // Hashes the AAF's path (lower case, forward slashes) into a 16-digit hex file name.
 std::string choicesFileName(const std::string &aafPath) {
   std::string p = aafPath;
   for (auto &c : p)
     if (c == '\\') c = '/';
-  return strprintf("%016llx.txt", (unsigned long long)fnv(lower(p)));
+  return strprintf("%016llx.txt", (unsigned long long)textHash(lower(p)));
 }
 
 // A fingerprint of the AAF's events (id, position and length of every clip), so choices are only put back onto the
@@ -46,8 +36,8 @@ static std::string fingerprint(const Session &s) {
     for (auto &c : t.clips)
       rows.push_back(strprintf("%d:%lld:%lld", c.id, llround(c.pos * 1000), llround(c.len * 1000)));
   std::sort(rows.begin(), rows.end());
-  uint64_t h = 1469598103934665603ull;
-  for (auto &r : rows) h = fnv(r + ";", h);
+  uint64_t h = kHashStart;
+  for (auto &r : rows) h = textHash(r + ";", h);
   return strprintf("%zu-%016llx", rows.size(), (unsigned long long)h);
 }
 
@@ -56,19 +46,6 @@ static std::string field(std::string v) {
   for (auto &c : v)
     if (c == '\t' || c == '\n' || c == '\r') c = ' ';
   return v;
-}
-
-// Splits a line at its tabs. Empty fields are kept, so positions stay meaningful.
-static std::vector<std::string> splitTabs(const std::string &line) {
-  std::vector<std::string> out;
-  size_t a = 0;
-  while (true) {
-    size_t b = line.find('\t', a);
-    out.push_back(line.substr(a, b == std::string::npos ? std::string::npos : b - a));
-    if (b == std::string::npos) break;
-    a = b + 1;
-  }
-  return out;
 }
 
 // Writes the choices: the AAF, the events fingerprint, the options, the audio subfolder, a video picked by hand,
@@ -107,7 +84,7 @@ bool applyChoices(const std::string &text, Importer &imp, ImportOptions &opt, st
   // Read all lines into rows of fields; find() returns the first row of a kind.
   std::vector<std::vector<std::string>> rows;
   while (std::getline(in, line))
-    if (!line.empty()) rows.push_back(splitTabs(line));
+    if (!line.empty()) rows.push_back(splitText(line, '\t'));
   auto find = [&](const char *k) -> const std::vector<std::string> * {
     for (auto &r : rows)
       if (r[0] == k) return &r;
