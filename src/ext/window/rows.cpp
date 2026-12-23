@@ -31,11 +31,11 @@ void buildRows(State *st) {
   if (st->opt->folders && !s.folders.empty()) {
     // A folder's row and its tracks; hidden: inside a closed folder (its tracks keep their place, without a row).
     auto add = [&](const Folder &f, bool hidden) {
-      if (!hidden) st->rows.push_back({1, -1, f.key});
+      if (!hidden) st->rows.push_back({RowKind::Folder, -1, f.key});
       bool closed = hidden || st->closedFolders.count(f.key) > 0;
       for (size_t i = 0; i < s.tracks.size(); i++)
         if (s.tracks[i].group == f.key) {
-          if (!closed) st->rows.push_back({0, (int)i, std::string()});
+          if (!closed) st->rows.push_back({RowKind::Track, (int)i, std::string()});
           st->order.push_back((int)i);
           placed[i] = true;
         }
@@ -50,10 +50,10 @@ void buildRows(State *st) {
   }
   for (size_t i = 0; i < s.tracks.size(); i++)
     if (!placed[i]) {
-      st->rows.push_back({0, (int)i, std::string()});
+      st->rows.push_back({RowKind::Track, (int)i, std::string()});
       st->order.push_back((int)i);
     }
-  st->rows.push_back({2, -1, std::string()});
+  st->rows.push_back({RowKind::NewTrack, -1, std::string()});
 }
 
 // Returns the shown position of a track, or -1.
@@ -68,7 +68,7 @@ int posOfTrack(const State *st, int track) {
 int posAtRow(const State *st, int ri) {
   if (ri < 0) ri = 0;
   for (int i = ri; i < (int)st->rows.size(); i++)
-    if (st->rows[(size_t)i].kind == 0) return posOfTrack(st, st->rows[(size_t)i].track);
+    if (st->rows[(size_t)i].kind == RowKind::Track) return posOfTrack(st, st->rows[(size_t)i].track);
   int n = (int)st->order.size();
   return ri >= (int)st->rows.size() ? n + ri - (int)st->rows.size() + 1 : n;
 }
@@ -79,12 +79,12 @@ int rowOfPos(const State *st, int pos) {
   if (pos >= 0 && pos < (int)st->order.size()) {
     int t = st->order[(size_t)pos];
     for (size_t i = 0; i < st->rows.size(); i++)
-      if (st->rows[i].kind == 0 && st->rows[i].track == t) return (int)i;
+      if (st->rows[i].kind == RowKind::Track && st->rows[i].track == t) return (int)i;
     Session &s = st->imp->session();
     std::string grp = s.tracks[(size_t)t].group;
     for (int up = 0; up < 2; up++) {
       for (size_t i = 0; i < st->rows.size(); i++)
-        if (st->rows[i].kind == 1 && st->rows[i].folder == grp) return (int)i;
+        if (st->rows[i].kind == RowKind::Folder && st->rows[i].folder == grp) return (int)i;
       const Folder *f = s.folder(grp); // its sub-folder has no row: the folder around it
       if (!f) break;
       grp = f->parent;
@@ -119,23 +119,23 @@ std::string dropKey(const State *st, int slot) {
   if (slot < 0) return std::string();
   if (slot > dropIdx) return std::string();
   int above = slot - 1;
-  if (above < 0) return st->rows.empty() || st->rows[0].kind != 1 ? std::string() : st->rows[0].folder;
+  if (above < 0) return st->rows.empty() || st->rows[0].kind != RowKind::Folder ? std::string() : st->rows[0].folder;
   const Row &r = st->rows[(size_t)above];
-  if (r.kind == 1) return r.folder;
-  if (r.kind == 0) return st->imp->session().tracks[(size_t)r.track].group;
+  if (r.kind == RowKind::Folder) return r.folder;
+  if (r.kind == RowKind::Track) return st->imp->session().tracks[(size_t)r.track].group;
   return std::string();
 }
 
 // Returns the boundary between rows nearest to device y (0 is above the first row).
 int slotAtY(const State *st, int y) {
-  double ly = (y - st->oy) / st->scale;
+  double ly = st->layoutY(y);
   int slot = st->scrollRow + (int)std::lround((ly - kLT) / kRowH);
   return std::max(0, std::min(slot, (int)st->rows.size()));
 }
 
 // Returns the row under device y, or -1 outside the lanes.
 int rowAtY(const State *st, int y) {
-  double ly = (y - st->oy) / st->scale;
+  double ly = st->layoutY(y);
   if (ly < kLT || ly >= kLB) return -1;
   int ri = st->scrollRow + (int)std::floor((ly - kLT) / kRowH);
   return std::min(ri, (int)st->rows.size() - 1);

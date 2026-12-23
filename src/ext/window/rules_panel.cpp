@@ -18,6 +18,7 @@
 #include "gfx.h"
 #include "layout.h"
 #include "state.h"
+#include "text_edit.h"
 #include "widgets.h"
 
 namespace olaaf {
@@ -28,14 +29,22 @@ static void loadTemplateList(State *st) {
   if (p == st->tplLoaded) return;
   st->tplLoaded = p;
   st->tplTracks.clear();
-  if (!p.empty()) olaaf::readTrackTemplate(p, &st->tplTracks, nullptr);
+  if (!p.empty()) readTrackTemplate(p, &st->tplTracks, nullptr);
 }
 
 // Uses new folder sorting rules and keeps them; the default rules are kept as an empty setting.
 void saveRules(State *st, const std::vector<SortRule> &rules) {
   setSortRules(rules);
   bool isDefault = sortRulesToText(rules) == sortRulesToText(defaultSortRules());
-  if (st->host && st->host->setSetting) st->host->setSetting("rules", isDefault ? "" : sortRulesToText(rules));
+  st->saveSetting("rules", isDefault ? "" : sortRulesToText(rules));
+}
+
+// Opens the text field for a rule (see rules_panel.h). State::editKey holds the rule's index.
+void editRule(State *st, EditKind kind, RECT r, int index) {
+  const std::vector<SortRule> &rules = sortRules();
+  if (index < 0 || index >= (int)rules.size()) return;
+  const SortRule &rule = rules[(size_t)index];
+  startEdit(st, kind, r, kind == EditKind::RuleWords ? joinText(rule.words, ", ") : rule.name, std::to_string(index));
 }
 
 // Draws the panel with the folder sorting rules (name, color and words of each folder) and the track template.
@@ -44,11 +53,11 @@ void paintRules(State *st, const Gfx &g) {
   const std::vector<SortRule> &rules = sortRules();
   std::vector<Folder> asFolders;
   for (auto &r : rules) asFolders.push_back({r.name, r.name, r.color, ""});
-  std::map<std::string, int> match = olaaf::matchTemplate(st->tplTracks, asFolders);
+  std::map<std::string, int> match = matchTemplate(st->tplTracks, asFolders);
   const double w = 520, rowH = 50;
   double h = 60 + rules.size() * rowH + 16 + 52 + 62 + 32 + 18;
   double l = std::min(st->optsBtn.r - 60, kR - w), t = kTopH - 6;
-  g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 12, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
+  g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 12, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, l + w, t + h, 12, kLine, kPop);
   addHit(st, l, t, l + w, t + h, H_RULES_BG, 0);
   g.text(st->fBold, kInk, "Sorting tracks into folders", l + 16, t + 12, l + w - 60, t + 32, DT_LEFT);
@@ -63,15 +72,14 @@ void paintRules(State *st, const Gfx &g) {
     g.rfill(l + 16, cy - 8, l + 32, cy + 8, 8, rgbToRef(r.color));
     addHit(st, l + 12, cy - 12, l + 36, cy + 12, H_RULE_COLOR, (int)i,
            "The folder's color. Click to choose another one.");
-    if (!(st->editKind == 6 && st->editKey == std::to_string(i)))
+    if (!(st->editKind == EditKind::RuleName && st->editKey == std::to_string(i)))
       g.text(st->fBold, kInk, r.name, l + 42, y, nameR, y + rowH - 8, DT_LEFT);
     addHit(st, l + 40, y + 4, nameR, y + rowH - 12, H_RULE_NAME, (int)i,
            "The folder's name. Click and type to rename it.");
-    std::string words;
-    for (size_t k = 0; k < r.words.size(); k++) words += (k ? ", " : "") + r.words[k];
+    std::string words = joinText(r.words, ", ");
     if (words.empty()) words = "(no words: nothing goes here by itself)";
     bool cut = false;
-    bool typing = (st->editKind == 5) && st->editKey == std::to_string(i);
+    bool typing = (st->editKind == EditKind::RuleWords) && st->editKey == std::to_string(i);
     g.rbox(wordsL, y + 2, wordsR, y + rowH - 10, 8, typing ? kBlue : kLine, kPanel);
     std::vector<std::string> wl = fitLines(g, st->fSmall, words, wordsR - wordsL - 16, 2, &cut);
     if (!typing)

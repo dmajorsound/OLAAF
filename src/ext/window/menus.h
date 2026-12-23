@@ -8,9 +8,6 @@
 
 namespace olaaf {
 
-// "Locate…" for one missing file: its folder is searched for the others too.
-void locateOne(State *st, int mi);
-
 // Shift + F: the selected event's file in the Finder / Explorer; Shift + C: its path to the clipboard.
 void revealSelected(State *st);
 

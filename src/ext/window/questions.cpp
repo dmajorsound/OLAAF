@@ -44,7 +44,7 @@ void paintAsk(State *st, const Gfx &g, const char *title, const std::string &fin
   double h = pad + titleH + 10 + body.size() * bodyLH + 10 + notes.size() * noteLH + 20 + btnH + pad;
   double cx = (kTlx + kTlr) / 2 - 40, cy = (kLT + kLB) / 2;
   double l = cx - w / 2, t = cy - h / 2;
-  g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 14, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
+  g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 14, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, l + w, t + h, 14, kLine, kPop);
   addHit(st, l, t, l + w, t + h, bgHit, 0);
   double y = t + pad;
@@ -147,7 +147,7 @@ void paintFpsWarning(State *st, const Gfx &g) {
   double w = 520, h = 18 + 26 + bodyN * 22 + 6 + noteN * 17 + 20 + 32 + 20;
   double cx = (kTlx + kTlr) / 2 - 40, cy = (kLT + kLB) / 2;
   double l = cx - w / 2, t = cy - h / 2;
-  g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 14, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
+  g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 14, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, l + w, t + h, 14, kWarn, kPop);
   addHit(st, l, t, l + w, t + h, H_OPTS_BG, 0);
   double tx = l + 44, ty = t + 46; // the triangle

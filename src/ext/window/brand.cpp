@@ -23,13 +23,13 @@ void paintThemeMenu(State *st, const Gfx &g) {
                                 "A white interface."};
   double w = 190, rh = 30, h = 3 * rh + 40;
   double l = 10, r = l + w, t = kTopH - 8, b = t + h;
-  g.rfill(l - 1, t + 2, r + 3, b + 5, 10, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
+  g.rfill(l - 1, t + 2, r + 3, b + 5, 10, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, r, b, 10, kLine, kPop);
   addHit(st, l, t, r, b, H_THEME_BG, 0);
   g.text(st->fSmall, kMute, "Interface", l + 14, t + 8, r - 10, t + 30, DT_LEFT);
   for (int i = 0; i < 3; i++) {
     double y = t + 32 + i * rh;
-    bool cur = olaaf::themeMode() == i;
+    bool cur = themeMode() == i;
     if (cur) g.rfill(l + 6, y, r - 6, y + rh, 6, kBlueSoft);
     if (cur) g.check(l + 12, y + 7, kBlue);
     g.text(st->fBody, kInk, names[i], l + 36, y, r - 10, y + rh, DT_LEFT);
@@ -40,7 +40,7 @@ void paintThemeMenu(State *st, const Gfx &g) {
 // A pick from the look menu: the look changes at once and is kept for both windows.
 void pickTheme(State *st, int m) {
   m = m < 0 || m > 2 ? 0 : m;
-  olaaf::setThemeMode(m);
+  setThemeMode(m);
   static const char *keys[3] = {"system", "dark", "light"};
   if (st->host && st->host->setSetting) st->host->setSetting("theme", keys[m]);
   else if (st->start && st->start->saveTheme) st->start->saveTheme(keys[m]);

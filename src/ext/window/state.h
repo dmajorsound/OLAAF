@@ -37,9 +37,27 @@ struct ClipHit {
   int id;
 };
 
-// One line in the arrange window: a folder, a track, or the "new track" drop line.
+// What a line in the arrange window shows: a track, a folder, or the drop line for new tracks.
+enum class RowKind { Track, Folder, NewTrack };
+
+// What the mouse is dragging while its button is down.
+enum class Drag {
+  None,
+  VerticalScroll,   // the thumb of the vertical scrollbar
+  HorizontalScroll, // the thumb of the horizontal scrollbar
+  Events,           // the selected events, to other tracks
+  Tracks,           // the selected tracks, by their names
+  NameRange,        // over track names, to select them
+  NameClick,        // nothing yet: a click on a name with a modifier key, decided on release
+  Marquee           // a frame over the lanes, to select events
+};
+
+// Which value the text field changes.
+enum class EditKind { None, Timecode, FolderName, AudioSubfolder, TrackName, RuleWords, RuleName };
+
+// One line in the arrange window; `track` or `folder` is set for its kind.
 struct Row {
-  int kind; // 0 track, 1 folder, 2 drop line
+  RowKind kind;
   int track = -1;
   std::string folder;
 };
@@ -52,9 +70,46 @@ struct StartData {
   std::function<void(const char *key)> saveTheme; // keeps the look picked here ("system", "dark", "light")
 };
 
+// The edit as it was before a step, for undo and redo: the tracks, the folders and the selection.
+struct Snap {
+  std::vector<Track> tracks;
+  std::vector<Folder> folders;
+  std::set<int> sel;
+  bool edited;
+};
+
+// What belongs to one AAF tab (reel) and is kept while another one is shown: its view, selection and undo steps.
+struct ReelView {
+  bool visited = false; // the tab was shown before
+  int scrollRow = 0;
+  double viewStart = 0, viewLen = 60; // the part of the timeline shown, in seconds
+  double tcAbs = 0;                   // the timecode offset (tcOffset) without its sign
+  bool tcMinus = false;               // ... and its sign
+  double playhead = -1;               // timeline seconds (AAF time); -1 = where the AAF starts
+  std::set<int> sel;                  // selected clip ids
+  // The tracks selected by their names, to drag them into a folder.
+  // Why (2026-12-23, Bernd's request to clean up the code): indices into the shown AAF's tracks, so they belong to its
+  // tab. They used to stay when another tab was shown, and + Folder crashed when that AAF had fewer tracks.
+  std::set<int> selTracks;
+  std::set<int> solo; // soloed tracks (uid): only these play; listening only, not the import
+  bool edited = false;
+  bool merge = true;        // .L / .R pairs are combined
+  bool choicesBack = false; // the last import's choices for this AAF were put back
+  bool freshNow = false;    // "Start fresh" was the last step (nothing to go back to)
+  std::vector<Snap> undo, redo;
+
+  // The AAF as it was before the last import's choices, for "Start fresh".
+  struct Fresh {
+    std::vector<Track> tracks;
+    std::vector<Folder> folders;
+    std::vector<VideoClip> video;
+    ImportOptions opt;
+  } fresh;
+};
+
 // Everything one window knows: the AAF being imported and its options, the layout, what is selected, dragged, open or
-// playing, and the fonts. One State per window (the import dialog or the start window).
-struct State {
+// playing, and the fonts. One State per window (the import dialog or the start window). The ReelView in it is the shown AAF's.
+struct State : ReelView {
   PeakCache peaks;   // waveform overviews, read in the background
   int peakSeen = -1; // peaks.version() at the last paint
   Importer *imp = nullptr;
@@ -73,13 +128,9 @@ struct State {
   // pointers into a text that the next repaint rebuilds. Such a pointer showed random characters in the footer, first
   // in the import window and later in the start window.
   std::string tip;
-  int scrollRow = 0;
-  double viewStart = 0, viewLen = 60;
-  bool tcMinus = false;
-  double tcAbs = 0;
   RECT vTrack{}, vThumb{}, hTrack{}, hThumb{}, lanesRc{};
   double rangeA = 0, rangeB = 1;
-  int drag = 0; // 1 vertical thumb, 2 horizontal thumb, 3 events
+  Drag drag = Drag::None;
   int dragFromX = 0, dragFromY = 0;
   double dragValue = 0;
   bool dragMoved = false;
@@ -88,7 +139,6 @@ struct State {
   int dragEff = 0;          // where they really go (the next free track when the spot is taken)
   int dragFromPos = 0;      // shown position of the track the drag started on
   int pressedClip = 0;
-  std::set<int> selTracks; // tracks selected by their names (to drag them into a folder)
   int pressedTrack = -1;
   int anchorTrack = -1; // Shift-click selects from here to the clicked track
   int dropRow = -1;     // slot (line above that row) the selected tracks would be dropped at
@@ -97,10 +147,7 @@ struct State {
   unsigned lastNameClick = 0; // double-click on a track name renames it
   int lastNameTrack = -1;
   RECT nameRc{};
-  std::set<int> sel; // selected clip ids
   bool moveAutomation = true;
-  bool edited = false;
-  bool merge = true;
   bool accepted = false;
   // Why (2026-11-23, commit 254438c): the import window no longer blocks REAPER, so the edit cursor can be moved and
   // the project scrolled while it is open.
@@ -139,7 +186,6 @@ struct State {
   int playClip = 0;                  // the event being listened to (0 = none)
   double playPos = -1;               // seconds into it
   bool playTL = false;               // listening to the whole timeline
-  double playhead = -1;              // timeline seconds (AAF time); -1 = where the AAF starts
   double playFrom = 0;               // where timeline playback started (stop goes back there)
   bool helpOpen = false;             // the help and shortcut window
   std::map<long long, int> laneShow; // reel + track uid (laneKey) -> automation shown: 1 volume (V), 2 pan (P)
@@ -154,15 +200,6 @@ struct State {
   double logR = 0, logB = 0; // the note's right and bottom edge (layout), where the popover hangs
   std::string logNote;       // what the last Save as / Send to support did
 
-  // Undo / redo of the edits made here (tracks, folders and the selection as they were).
-  struct Snap {
-    std::vector<Track> tracks;
-    std::vector<Folder> folders;
-    std::set<int> sel;
-    bool edited;
-  };
-  std::vector<Snap> undo, redo;
-
   // Drag to select events.
   bool marquee = false;
   double mqX0 = 0, mqY0 = 0, mqX1 = 0, mqY1 = 0; // device pixels
@@ -172,34 +209,14 @@ struct State {
   int missScroll = 0;                            // ... scrolled by this many files
   bool rulesOpen = false;                        // the folder sorting rules and the track template
   std::set<std::string> closedFolders;           // folders shown closed in the track list (their tracks still import)
-  bool choicesBack = false;                      // the last import's choices for this AAF were put back
-  bool freshNow = false;                         // "Start fresh" was the last step (nothing to go back to)
-  struct Fresh {
-    std::vector<Track> tracks;
-    std::vector<Folder> folders;
-    std::vector<VideoClip> video;
-    ImportOptions opt;
-  };
-  Fresh fresh; // how it was before, for "Start fresh"
-  // Reels: what each AAF tab had when another one was shown.
-  struct ReelView {
-    bool inited = false;
-    int scrollRow = 0;
-    double viewStart = 0, viewLen = 60, tcAbs = 0, playhead = -1;
-    bool tcMinus = false, edited = false, merge = true, choicesBack = false, freshNow = false;
-    std::set<int> sel, solo;
-    std::vector<Snap> undo, redo;
-    Fresh fresh;
-  };
-  std::vector<ReelView> reelViews;
-  int reel = 0; // the AAF shown
+  std::vector<ReelView> reelViews;               // what each AAF tab had when another one was shown
+  int reel = 0;                                  // the AAF shown
   std::string reelMsg;
   std::string tplLoaded; // the template the list below is from
   std::vector<olaaf::TemplateTrack> tplTracks;
   bool themeMenu = false; // the look menu in the footer
   std::string headTip;    // everything about the AAF, for the footer
   double missingX = 0;
-  std::set<int> solo;     // soloed tracks (uid): only these play; listening only, not the import
   bool gonioOpen = false; // the stereo meter is wanted (shows while a stereo event is selected)
   PcmReader rdL, rdR;     // the files the meter reads (one stereo file: both the same)
   int rdChL = 0, rdChR = 1;
@@ -221,7 +238,7 @@ struct State {
 
   // In-place text editor
   HWND tcEdit = nullptr;
-  int editKind = 0; // 0 none, 1 timecode offset, 2 folder name, 3 audio subfolder, 4 track name
+  EditKind editKind = EditKind::None;
   int editTrack = -1;
   std::string editKey;
   RECT tcRc{}, subRc{}, editRc{};
@@ -229,6 +246,50 @@ struct State {
   HFONT fClip = nullptr, fTag = nullptr, fBody = nullptr, fBold = nullptr, fSmall = nullptr, fSec = nullptr,
         fMono = nullptr, fMonoBig = nullptr, fMonoSmall = nullptr, fHead = nullptr, fWord = nullptr, fKey = nullptr,
         fName = nullptr, fTiny = nullptr, fMicro = nullptr, fHero = nullptr;
+
+  // Asks the system to paint the window again.
+  void repaint() const { InvalidateRect(hwnd, NULL, FALSE); }
+
+  // Converts device pixels (the mouse) to layout pixels.
+  double layoutX(double x) const { return (x - ox) / scale; }
+  double layoutY(double y) const { return (y - oy) / scale; }
+
+  // Whether something is being typed into the text field.
+  bool editing() const { return editKind != EditKind::None; }
+
+  // Whether a drag of this kind is under way: the button is down and the mouse has moved.
+  bool dragging(Drag kind) const { return drag == kind && dragMoved; }
+
+  // The popovers that hang on one track or folder: its folder, the REAPER track it goes on, its color.
+  bool popoverOpen() const { return folderTrack >= 0 || destTrack >= 0 || paletteOpen(); }
+  bool paletteOpen() const { return palTrack >= 0 || !palFolder.empty(); }
+  void closePopovers() {
+    folderTrack = destTrack = -1;
+    closePalette();
+  }
+  void closePalette() {
+    palTrack = -1;
+    palFolder.clear();
+  }
+
+  // The panels opened from the bar on top (the error log is separate, because switching tabs leaves it open).
+  bool panelOpen() const { return optsOpen || helpOpen || missingOpen || rulesOpen || themeMenu; }
+  void closePanels() { optsOpen = helpOpen = missingOpen = rulesOpen = themeMenu = false; }
+
+  // Selects one track, or one event, and nothing else of its kind.
+  void selectOnlyTrack(int track) { selTracks = {track}; }
+  void selectOnlyEvent(int clipId) { sel = {clipId}; }
+
+  // Lets go of every event and track; needed whenever the tracks are built anew.
+  void clearSelection() {
+    sel.clear();
+    selTracks.clear();
+  }
+
+  // Keeps a setting for the next time OLAAF runs.
+  void saveSetting(const char *key, const std::string &value) const {
+    if (host && host->setSetting) host->setSetting(key, value);
+  }
 };
 
 } // namespace olaaf

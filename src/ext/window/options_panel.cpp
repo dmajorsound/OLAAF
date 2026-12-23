@@ -54,8 +54,7 @@ void paintOptions(State *st, const Gfx &g) {
   double ph = 426;
 
   // Shadow, then the panel.
-  g.rfill(px - 1, py + 1, px + kOpW + 3, py + ph + 5, 12,
-          mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
+  g.rfill(px - 1, py + 1, px + kOpW + 3, py + ph + 5, 12, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
   g.rbox(px, py, px + kOpW, py + ph, 12, kLine, kPop);
   addHit(st, px, py, px + kOpW, py + ph, H_OPTS_BG, 0);
   double y = py + 4;
@@ -143,7 +142,8 @@ void paintOptions(State *st, const Gfx &g) {
     size_t maxc = (size_t)std::max(24.0, (br - bl - 16) / 6.2);
     std::string subShown = sub.size() > maxc / 2 ? utf8Head(sub, maxc / 2 - 1) + "\xe2\x80\xa6" : sub;
     std::string shown = shortPath(dest, std::max<size_t>(12, maxc - subShown.size())) + subShown;
-    if (st->editKind != 3) g.text(st->fSmall, kInk, shown, bl + 8, bt + 19, br - 8, bb - 3, DT_LEFT);
+    if (st->editKind != EditKind::AudioSubfolder)
+      g.text(st->fSmall, kInk, shown, bl + 8, bt + 19, br - 8, bb - 3, DT_LEFT);
     st->subRc = devRect(st, bl + 6, bt + 19, br - 6, bb - 3);
     addHit(st, bl, bt, br, bb, H_SUBDIR, 0, "Click to rename the audio subfolder.");
     button(st, g, br + 8, bt + 5, px + kOpW - 16, bb - 5, "Choose\xe2\x80\xa6", H_DEST_CHOOSE, 0,

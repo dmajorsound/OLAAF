@@ -41,7 +41,7 @@ void undoRedo(State *st, bool isUndo) {
   }
   Session &s = st->imp->session();
   to.push_back({s.tracks, s.folders, st->sel, st->edited});
-  State::Snap &sn = from.back();
+  Snap &sn = from.back();
   s.tracks = sn.tracks;
   s.folders = sn.folders;
   st->sel = sn.sel;
@@ -50,8 +50,7 @@ void undoRedo(State *st, bool isUndo) {
   from.pop_back();
   if (st->playClip || st->playTL) stopPlay(st);
   st->selTracks.clear();
-  st->folderTrack = st->destTrack = st->palTrack = -1;
-  st->palFolder.clear();
+  st->closePopovers();
   buildRows(st);
 }
 
@@ -104,8 +103,7 @@ void toggleStereo(State *st, int idx) {
     why = combined ? "Split into " + s.tracks[(size_t)r].name + " and " + s.tracks[(size_t)r + 1].name + "."
                    : "Combined into the stereo track " + s.tracks[(size_t)r].name + ".";
     st->tip = why;
-    st->sel.clear();
-    st->selTracks.clear();
+    st->clearSelection();
     st->edited = true;
     buildRows(st); // the waveforms stay: the files are the same
   }
@@ -123,7 +121,7 @@ bool selectedPair(State *st, int *left, int *right) {
       return false;
   int ra = -1, rb = -1; // the order on screen (folders can change it)
   for (size_t r = 0; r < st->rows.size(); r++) {
-    if (st->rows[r].kind != 0) continue;
+    if (st->rows[r].kind != RowKind::Track) continue;
     if (st->rows[r].track == a) ra = (int)r;
     if (st->rows[r].track == b) rb = (int)r;
   }
@@ -157,8 +155,7 @@ void combineSelected(State *st) {
           " C again splits it.";
     st->tip = why;
     st->sel.clear();
-    st->selTracks.clear();
-    st->selTracks.insert(t);
+    st->selectOnlyTrack(t);
     st->edited = true;
     buildRows(st);
     return;

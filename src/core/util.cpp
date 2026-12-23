@@ -297,6 +297,13 @@ void indexFolder(const std::string &dir, int maxDepth, std::vector<std::pair<std
   }
 }
 
+// Joins the parts with `separator` between them.
+std::string joinText(const std::vector<std::string> &parts, const std::string &separator) {
+  std::string out;
+  for (size_t i = 0; i < parts.size(); i++) out += (i ? separator : std::string()) + parts[i];
+  return out;
+}
+
 // printf-style formatting into a std::string. Longer results are cut at 4095 characters, which is plenty for names,
 // paths and report lines.
 std::string strprintf(const char *fmt, ...) {

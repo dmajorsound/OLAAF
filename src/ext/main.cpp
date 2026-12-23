@@ -740,7 +740,6 @@ static DialogHost makeHost() {
   h.stopPreview = []() { preview::stop(); };
   h.previewPos = []() { return preview::pos(); };
   h.playTimeline = [](const std::vector<MixEvent> &e, double a, double b) { return preview::playTimeline(e, a, b); };
-  h.updateState = [](std::string *tag, std::string *url) { return updateCheckState(tag, url); };
   h.openUrl = [](const std::string &url) { openWebPage(url); };
   h.revealFile = [](const std::string &path) { revealInFileBrowser(path); };
   h.copyText = [](HWND hwnd, const std::string &text) { copyTextToClipboard(hwnd, text); };

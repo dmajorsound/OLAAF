@@ -6,6 +6,7 @@
 
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,12 @@ namespace olaaf {
 
 // Returns the timecode offset as shown (and being typed), with its sign.
 inline double tcOffset(const State *st) { return st->tcMinus ? -st->tcAbs : st->tcAbs; }
+
+// Sets the timecode offset: how much later (or earlier, below zero) than in the AAF it lands in REAPER, in seconds.
+inline void setTcOffset(State *st, double seconds) {
+  st->tcAbs = std::fabs(seconds);
+  st->tcMinus = seconds < 0;
+}
 
 // Returns the key for a track's automation lanes in State::laneShow. Each reel (tab) has its own track uids, so the
 // reel is part of the key.

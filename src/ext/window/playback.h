@@ -14,6 +14,12 @@ void stopPlay(State *st);
 // Listen to the timeline from the playhead: every imported event, mixed.
 void toggleTimeline(State *st);
 
+// Puts the playhead at `time` (AAF time). A timeline that is playing goes on from there.
+void movePlayhead(State *st, double time);
+
+// Solo for one track at a time: only this track plays, or every track again. It is heard right away.
+void toggleSolo(State *st, int track);
+
 // Listen to the selected event (both files of an L / R pair).
 void togglePlay(State *st);
 

@@ -60,7 +60,7 @@ void paintFolderPopover(State *st, const Gfx &g) {
     if (cur) g.fill(px + 1, y, px + pw - 1, y + rowH, kBlueSoft);
     g.box(px + 9 + ix, y + 5, px + 25 + ix, y + 21, theme().empty, f.color ? rgbToRef(f.color) : kPanel);
     addHit(st, px + 7 + ix, y + 3, px + 27 + ix, y + 23, H_FOLD_COLOR, i, "Set the folder color.");
-    bool renaming = st->editKind == 2 && st->editKey == f.key;
+    bool renaming = st->editKind == EditKind::FolderName && st->editKey == f.key;
     if (!renaming) g.text(cur ? st->fBold : st->fBody, kInk, f.name, px + 30 + ix, y, px + pw - 64, y + rowH, DT_LEFT);
     int nTr = 0;
     for (auto &t : s.tracks) nTr += t.group == f.key;

@@ -20,6 +20,12 @@ void updateClick(State *st);
 // release page.
 void updateMenu(State *st, POINT screen);
 
+// Called on the update check timer: shows the note once the check in the background has found a newer OLAAF.
+void updateCheckTick(State *st);
+
+// Called on the blink timer: the dot of the update note goes on or off.
+void updateBlinkTick(State *st);
+
 // Called on the download timer: repaints the percentage, and stops the timers once the download is there or failed.
 void updatePoll(State *st);
 

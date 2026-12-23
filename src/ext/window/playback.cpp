@@ -100,6 +100,25 @@ void toggleTimeline(State *st) {
   SetTimer(st->hwnd, kPlayTimer, 30, NULL);
 }
 
+// Puts the playhead somewhere else (see playback.h).
+void movePlayhead(State *st, double time) {
+  const bool playing = st->playTL;
+  if (playing) stopPlay(st);
+  st->playhead = time;
+  if (playing) toggleTimeline(st);
+}
+
+// Solo for one track at a time (see playback.h).
+void toggleSolo(State *st, int track) {
+  const Session &s = st->imp->session();
+  if (track < 0 || track >= (int)s.tracks.size()) return;
+  const int uid = s.tracks[(size_t)track].uid;
+  const bool on = !st->solo.count(uid);
+  st->solo.clear();
+  if (on) st->solo.insert(uid);
+  movePlayhead(st, st->playhead); // starts the mix again
+}
+
 // Listen to the selected event (both files of an L / R pair).
 void togglePlay(State *st) {
   if (st->playClip || st->playTL) {

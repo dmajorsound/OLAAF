@@ -15,6 +15,7 @@
 #include "edits.h"
 #include "hit_test.h"
 #include "layout.h"
+#include "media_search.h"
 #include "playback.h"
 #include "popup_menu.h"
 #include "session_info.h"
@@ -24,22 +25,6 @@
 #include "update_note.h"
 
 namespace olaaf {
-
-// "Locate…" for one missing file: its folder is searched for the others too.
-void locateOne(State *st, int mi) {
-  Session &s = st->imp->session();
-  ImportOptions &opt = *st->opt;
-  if (mi < 0 || mi >= (int)s.media.size() || !st->host || !st->host->pickFile) return;
-  std::string p;
-  std::string title = "OLAAF: locate " + s.media[(size_t)mi].name;
-  if (!st->host->pickFile(title.c_str(), &p) || p.empty()) return;
-  opt.searchFolders.insert(opt.searchFolders.begin(), dirName(p)); // the others may be next to it
-  st->imp->locateMedia(opt);
-  st->mediaRev++;
-  s.media[(size_t)mi].foundPath = p; // the file chosen by hand wins
-  st->peaks.start(s);
-  SetTimer(st->hwnd, kPeakTimer, 150, NULL);
-}
 
 // Right-click on a track name: swap left and right for the whole track, combine / split .L / .R.
 static void trackMenu(State *st, POINT screen, int idx) {
@@ -87,15 +72,12 @@ static void trackMenu(State *st, POINT screen, int idx) {
   } else if (cmd == 13) {
     for (auto &h : st->hits)
       if (h.id == H_TRACK_NAME && h.idx == idx) {
-        st->selTracks.clear();
-        st->selTracks.insert(idx);
-        st->editTrack = idx;
-        st->nameRc = h.r;
-        startEdit(st, 4, h.r, tr.name, std::string());
+        st->selectOnlyTrack(idx);
+        renameTrack(st, idx, h.r);
         break;
       }
   }
-  InvalidateRect(st->hwnd, NULL, FALSE);
+  st->repaint();
 }
 
 // The file of an event (the first one; embedded audio: the AAF), for Show in Finder / Explorer and Copy path.
@@ -207,7 +189,7 @@ static void clipMenu(State *st, POINT screen, int clipId) {
     c->swapLR = !c->swapLR;
     st->edited = true;
     if (st->playClip || st->playTL) stopPlay(st);
-    InvalidateRect(st->hwnd, NULL, FALSE);
+    st->repaint();
     return;
   }
   if (cmd >= 100 && cmd < 400) {
@@ -223,13 +205,13 @@ static void clipMenu(State *st, POINT screen, int clipId) {
       st->tip = "Path copied: " + path;
     } else locateOne(st, media[k]);
   }
-  InvalidateRect(st->hwnd, NULL, FALSE);
+  st->repaint();
 }
 
 // Right-click at a point of the window (client coordinates): the track menu on a track name,
 // the file menu on an event.
 void rightClick(State *st, POINT p) {
-  if (st->drag) return;
+  if (st->drag != Drag::None) return;
   st->menuTick = GetTickCount();
   HWND hwnd = st->hwnd;
   if (const Hit *hu = hitAt(st, p.x, p.y))
@@ -250,9 +232,8 @@ void rightClick(State *st, POINT p) {
   if (!c) return;
   int id = c->id;
   if (!st->sel.count(id)) { // right-click selects it, like in REAPER
-    st->sel.clear();
-    st->sel.insert(id);
-    InvalidateRect(hwnd, NULL, FALSE);
+    st->selectOnlyEvent(id);
+    st->repaint();
     UpdateWindow(hwnd);
   }
   ClientToScreen(hwnd, &p);

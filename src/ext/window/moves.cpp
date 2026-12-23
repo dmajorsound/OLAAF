@@ -17,13 +17,14 @@
 #include "session_info.h"
 #include "state.h"
 #include "text_edit.h"
+#include "view.h"
 
 namespace olaaf {
 
 // Tab / Shift+Tab: the next / previous track (as shown). While a name is being typed it is kept and
 // the next track's name opens, so a whole list can be renamed in one go.
 void trackStep(State *st, int dir) {
-  bool renaming = st->editKind == 4;
+  bool renaming = st->editKind == EditKind::TrackName;
   int from = renaming ? st->editTrack : -1;
   if (renaming) endEdit(st, true);
   buildRows(st);
@@ -37,23 +38,19 @@ void trackStep(State *st, int dir) {
   int pos = from >= 0 ? posOfTrack(st, from) + dir : (dir > 0 ? 0 : n - 1);
   if (pos < 0 || pos >= n) {
     st->tip = dir > 0 ? "That was the last track." : "That was the first track.";
-    InvalidateRect(st->hwnd, NULL, FALSE);
+    st->repaint();
     return;
   }
   int t = st->order[(size_t)pos];
   openFolderOf(st, t);
-  st->selTracks.clear();
-  st->selTracks.insert(t);
-  int r = rowOfPos(st, pos); // into view
-  if (r >= 0 && (r < st->scrollRow || r >= st->scrollRow + kRows)) st->scrollRow = std::max(0, r - kRows / 2);
-  InvalidateRect(st->hwnd, NULL, FALSE);
+  st->selectOnlyTrack(t);
+  scrollToRow(st, rowOfPos(st, pos));
+  st->repaint();
   if (!renaming) return;
   UpdateWindow(st->hwnd); // painted now: the name field goes where the name is drawn
   for (auto &h : st->hits)
     if (h.id == H_TRACK_NAME && h.idx == t) {
-      st->editTrack = t;
-      st->nameRc = h.r;
-      startEdit(st, 4, h.r, st->imp->session().tracks[(size_t)t].name, std::string());
+      renameTrack(st, t, h.r);
       return;
     }
 }
@@ -195,7 +192,7 @@ void dropTracks(State *st, int slot) {
   // How many of the remaining tracks are shown above the slot.
   size_t ins = 0;
   for (int i = 0; i < slot && i < (int)st->rows.size(); i++)
-    if (st->rows[(size_t)i].kind == 0 && !st->selTracks.count(st->rows[(size_t)i].track)) ins++;
+    if (st->rows[(size_t)i].kind == RowKind::Track && !st->selTracks.count(st->rows[(size_t)i].track)) ins++;
   if (slot > (int)st->rows.size() - 1) ins = rest.size();
   for (int t : moved) s.tracks[(size_t)t].group = st->opt->folders ? key : s.tracks[(size_t)t].group;
   std::vector<int> neworder(rest.begin(), rest.begin() + (long)ins);
@@ -210,7 +207,7 @@ void dropTracks(State *st, int slot) {
 
 // Shown track position under device y (rows above / below the window clamp).
 int posAtY(State *st, int y) {
-  double ly = (y - st->oy) / st->scale;
+  double ly = st->layoutY(y);
   int vr = (int)std::floor((ly - kLT) / kRowH);
   return posAtRow(st, st->scrollRow + vr);
 }

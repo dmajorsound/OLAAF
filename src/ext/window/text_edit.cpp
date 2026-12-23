@@ -5,7 +5,7 @@
 
 #include "text_edit.h"
 
-#include <cmath>
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -14,13 +14,14 @@
 #include "../theme.h"
 #include "edits.h"
 #include "rules_panel.h"
+#include "session_info.h"
 #include "state.h"
 
 namespace olaaf {
 
 // Opens the text field over `r` with `text`, for one kind of value (see State::editKind); `key` says which folder or
 // rule.
-void startEdit(State *st, int kind, RECT r, const std::string &text, const std::string &key) {
+void startEdit(State *st, EditKind kind, RECT r, const std::string &text, const std::string &key) {
   if (!st->tcEdit) {
 #ifdef _WIN32
     st->tcEdit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, st->hwnd,
@@ -41,58 +42,90 @@ void startEdit(State *st, int kind, RECT r, const std::string &text, const std::
   ShowWindow(st->tcEdit, SW_SHOW);
   SetFocus(st->tcEdit);
   SendMessage(st->tcEdit, EM_SETSEL, 0, -1);
-  InvalidateRect(st->hwnd, NULL, FALSE);
+  st->repaint();
+}
+
+// Opens the text field for a track's name (see text_edit.h).
+void renameTrack(State *st, int track, RECT r) {
+  st->editTrack = track;
+  st->nameRc = r;
+  startEdit(st, EditKind::TrackName, r, st->imp->session().tracks[(size_t)track].name);
+}
+
+// Returns the text without spaces and tabs at both ends.
+static std::string trimmed(const std::string &text) {
+  const size_t first = text.find_first_not_of(" \t");
+  if (first == std::string::npos) return std::string();
+  return text.substr(first, text.find_last_not_of(" \t") - first + 1);
+}
+
+// Where the AAF starts in REAPER, typed as a timecode or just its digits.
+static void applyTimecode(State *st, const std::string &text) {
+  const Session &s = st->imp->session();
+  double seconds;
+  if (parseTC(text, s.fps, &seconds) && seconds >= 0) {
+    setTcOffset(st, seconds - s.firstClip());
+    st->tip.clear();
+  } else st->tip = "That is not a timecode. Use HH:MM:SS:FF or just the digits.";
+}
+
+// The words of a sorting rule, separated by commas; none is fine. The | separates rules in the kept setting.
+static void applyRuleWords(State *st, size_t index, std::string text) {
+  std::vector<SortRule> rules = sortRules();
+  if (index >= rules.size()) return;
+  std::replace(text.begin(), text.end(), '|', ',');
+  rules[index].words = splitWords(text);
+  saveRules(st, rules);
+}
+
+// The folder name of a sorting rule. Two rules can't have the same one, and | and ; separate the kept setting.
+static void applyRuleName(State *st, size_t index, const std::string &text) {
+  std::vector<SortRule> rules = sortRules();
+  if (index >= rules.size()) return;
+  bool taken = text.find_first_of("|;") != std::string::npos;
+  for (size_t i = 0; i < rules.size(); i++) taken = taken || (i != index && lower(rules[i].name) == lower(text));
+  if (taken) {
+    st->tip = "That folder name is taken (or has | or ;).";
+    return;
+  }
+  rules[index].name = text;
+  saveRules(st, rules);
+}
+
+// Uses what was typed for the kind of value the field was opened for. An empty name leaves the old one.
+static void applyEdit(State *st, EditKind kind, const std::string &text) {
+  Session &s = st->imp->session();
+  const size_t rule = (size_t)atoi(st->editKey.c_str());
+  if (kind == EditKind::Timecode) applyTimecode(st, text);
+  else if (kind == EditKind::RuleWords) applyRuleWords(st, rule, text);
+  if (text.empty()) return;
+  switch (kind) {
+  case EditKind::FolderName:
+    pushUndo(st);
+    if (Folder *f = s.folder(st->editKey)) f->name = text;
+    break;
+  case EditKind::TrackName:
+    pushUndo(st);
+    if (st->editTrack >= 0 && st->editTrack < (int)s.tracks.size()) s.tracks[(size_t)st->editTrack].name = text;
+    break;
+  case EditKind::AudioSubfolder: st->opt->subdir = safeFileName(text); break;
+  case EditKind::RuleName: applyRuleName(st, rule, text); break;
+  case EditKind::None:
+  case EditKind::Timecode:
+  case EditKind::RuleWords: break;
+  }
 }
 
 // Closes the text field and, with `apply`, uses what was typed for its kind of value. Values that make no sense are
 // refused with a hint.
 void endEdit(State *st, bool apply) {
-  if (!st->editKind || !st->tcEdit) return;
-  int kind = st->editKind;
-  st->editKind = 0; // first, so the focus change below does not come back here
-  std::string v = olGetText(st->tcEdit);
-  while (!v.empty() && (v.back() == ' ' || v.back() == '\t')) v.pop_back();
-  while (!v.empty() && (v[0] == ' ' || v[0] == '\t')) v.erase(0, 1);
-  if (apply && kind == 1) {
-    double sec;
-    if (parseTC(v, st->imp->session().fps, &sec) && sec >= 0) { // where the AAF starts in REAPER
-      double d = sec - st->imp->session().firstClip();
-      st->tcAbs = std::fabs(d);
-      st->tcMinus = d < 0;
-      st->tip.clear();
-    } else st->tip = "That is not a timecode. Use HH:MM:SS:FF or just the digits.";
-  }
-  if (apply && (kind == 2 || kind == 4) && !v.empty()) pushUndo(st);
-  if (apply && kind == 2)
-    if (Folder *f = st->imp->session().folder(st->editKey))
-      if (!v.empty()) f->name = v;
-  if (apply && kind == 3 && !v.empty()) st->opt->subdir = safeFileName(v);
-  if (apply && (kind == 5 || kind == 6)) { // a sorting rule's words / name, typed in the panel
-    std::vector<SortRule> rules = sortRules();
-    size_t i = (size_t)atoi(st->editKey.c_str());
-    if (i < rules.size()) {
-      if (kind == 5) {
-        for (auto &ch : v)
-          if (ch == '|') ch = ',';
-        rules[i].words = splitWords(v);
-        saveRules(st, rules);
-      } else if (!v.empty()) {
-        bool taken = v.find_first_of("|;") != std::string::npos;
-        for (size_t k = 0; k < rules.size(); k++)
-          if (k != i && lower(rules[k].name) == lower(v)) taken = true;
-        if (taken) st->tip = "That folder name is taken (or has | or ;).";
-        else {
-          rules[i].name = v;
-          saveRules(st, rules);
-        }
-      }
-    }
-  }
-  if (apply && kind == 4 && !v.empty() && st->editTrack >= 0 && st->editTrack < (int)st->imp->session().tracks.size())
-    st->imp->session().tracks[(size_t)st->editTrack].name = v;
+  if (!st->editing() || !st->tcEdit) return;
+  const EditKind kind = st->editKind;
+  st->editKind = EditKind::None; // first, so the focus change below does not come back here
+  if (apply) applyEdit(st, kind, trimmed(olGetText(st->tcEdit)));
   ShowWindow(st->tcEdit, SW_HIDE);
   SetFocus(st->hwnd);
-  InvalidateRect(st->hwnd, NULL, FALSE);
+  st->repaint();
 }
 
 } // namespace olaaf

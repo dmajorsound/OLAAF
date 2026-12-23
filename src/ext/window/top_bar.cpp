@@ -82,7 +82,7 @@ void paintTopBar(State *st, const Gfx &g) {
   double tw = 168;
   std::string land = formatTC(s.firstClip() + tcOffset(st), s.fps);
   g.text(st->fSmall, kMute, "Starts in REAPER at", r - tw, mid - 22, r, mid - 6, DT_RIGHT);
-  if (st->editKind != 1) g.text(st->fMonoBig, kBlue, land, r - tw, mid - 7, r, mid + 18, DT_RIGHT);
+  if (st->editKind != EditKind::Timecode) g.text(st->fMonoBig, kBlue, land, r - tw, mid - 7, r, mid + 18, DT_RIGHT);
   for (double dx = r - 3; dx > r - tw + 30; dx -= 6) g.fill(dx - 3, mid + 19, dx, mid + 20, theme().empty);
   st->tcRc = devRect(st, r - tw + 20, mid - 6, r, mid + 18);
   std::string tcTip = "Where the AAF lands in REAPER. In the AAF it starts at " + formatTC(s.firstClip(), s.fps) +

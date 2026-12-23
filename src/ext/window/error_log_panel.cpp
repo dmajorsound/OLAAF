@@ -120,7 +120,7 @@ void paintLogPopover(State *st, const Gfx &g, double maxR) {
   double h = 64 + listH + 18 + 1 + 16 + 30 + 10 + noteLines.size() * lineH + 14;
 
   // The panel, with a soft shadow like the other popovers.
-  g.rfill(l - 1, t + 2, r + 3, t + h + 6, 12, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
+  g.rfill(l - 1, t + 2, r + 3, t + h + 6, 12, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, r, t + h, 12, kLine, kPop);
   addHit(st, l, t, r, t + h, H_LOG_BG, 0);
   g.text(st->fBold, kInk, "Error log", l + 16, t + 12, r - 60, t + 32, DT_LEFT);
@@ -200,7 +200,7 @@ bool logClick(State *st, int id) {
   }
   default: return false;
   }
-  InvalidateRect(st->hwnd, NULL, FALSE);
+  st->repaint();
   return true;
 }
 
@@ -219,7 +219,7 @@ void logTick(State *st) {
     st->logBlinkOn = true;
     repaint = true;
   }
-  if (repaint) InvalidateRect(st->hwnd, NULL, FALSE);
+  if (repaint) st->repaint();
 }
 
 } // namespace olaaf

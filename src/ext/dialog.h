@@ -81,9 +81,7 @@ struct DialogHost {
   // the timeline position.
   std::function<bool(const std::vector<MixEvent> &events, double start, double end)> playTimeline;
 
-  // The update check: 0 still asking, 1 a newer release (tag, page), 2 nothing newer or no answer. openUrl opens the
-  // release page in the browser.
-  std::function<int(std::string *tag, std::string *url)> updateState;
+  // Opens a web page in the browser.
   std::function<void(const std::string &url)> openUrl;
 
   // The choices made for one AAF (file name from choicesFileName), kept between imports.

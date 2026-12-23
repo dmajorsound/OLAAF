@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <functional>
 #include <string>
 #include <utility>
@@ -97,7 +96,7 @@ void paintStart(State *st, HDC dc) {
   paintBrand(st, g, kTopH / 2);
   { // dmajorsound on the right, and left of it the error log note while the log has entries
     int dl = drawDmajorLogo(g.dc, g.X(R), g.Y(kTopH / 2), g.S(16), kMute, kMute, st->fSmall);
-    paintLogNote(st, g, (dl - st->ox) / st->scale - 20, kTopH / 2);
+    paintLogNote(st, g, st->layoutX(dl) - 20, kTopH / 2);
   }
 
   // The headline, with a paper plane coming in to land.
@@ -248,26 +247,15 @@ static INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_TIMER:
-    if (wp == kUpdTimer) {
-      std::string tag, url;
-      int u = updateCheckState(&tag, &url);
-      if (u == 1) {
-        st->updTag = tag;
-        st->updUrl = url;
-        SetTimer(hwnd, kBlinkTimer, 700, NULL);
-        InvalidateRect(hwnd, NULL, FALSE);
-      }
-      if (u != 0 || ++st->updPolls > 20) KillTimer(hwnd, kUpdTimer);
-    } else if (wp == kDlTimer) updatePoll(st);
-    else if (wp == kBlinkTimer) {
-      st->blinkOn = !st->blinkOn;
-      InvalidateRect(hwnd, NULL, FALSE);
-    } else if (wp == kLogTimer) logTick(st);
+    if (wp == kUpdTimer) updateCheckTick(st);
+    else if (wp == kDlTimer) updatePoll(st);
+    else if (wp == kBlinkTimer) updateBlinkTick(st);
+    else if (wp == kLogTimer) logTick(st);
     return 0;
   case WM_ERASEBKGND: return 1;
   case WM_SIZE:
     relayoutStart(st);
-    InvalidateRect(hwnd, NULL, FALSE);
+    st->repaint();
     return 0;
   case WM_GETMINMAXINFO: {
     MINMAXINFO *mm = (MINMAXINFO *)lp;
@@ -283,7 +271,7 @@ static INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (tip != st->tip || hov != st->startHover) {
       st->tip = tip;
       st->startHover = hov;
-      InvalidateRect(hwnd, NULL, FALSE);
+      st->repaint();
     }
     return 0;
   }
@@ -306,12 +294,12 @@ static INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     const Hit *h = hitAt(st, (short)LOWORD(lp), (short)HIWORD(lp));
     if (st->themeMenu && (!h || (h->id != H_THEME && h->id != H_THEME_BG && h->id != H_THEME_PICK))) {
       st->themeMenu = false; // a click elsewhere closes the look menu first
-      InvalidateRect(hwnd, NULL, FALSE);
+      st->repaint();
       return 0;
     }
     if (st->logOpen && (!h || h->id < H_LOG || h->id > H_LOG_CLOSE)) {
       st->logOpen = false; // a click elsewhere closes the error log first
-      InvalidateRect(hwnd, NULL, FALSE);
+      st->repaint();
       return 0;
     }
     if (!h) return 0;
@@ -319,7 +307,7 @@ static INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (h->id == H_THEME || h->id == H_THEME_PICK) {
       if (h->id == H_THEME) st->themeMenu = !st->themeMenu;
       else pickTheme(st, h->idx);
-      InvalidateRect(hwnd, NULL, FALSE);
+      st->repaint();
       return 0;
     }
     if (h->id == H_START_PICK) startPick(st);
@@ -342,7 +330,7 @@ static INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (wp == VK_ESCAPE) {
       if (st->themeMenu || st->logOpen) { // Esc closes the look menu or the error log first
         st->themeMenu = st->logOpen = false;
-        InvalidateRect(hwnd, NULL, FALSE);
+        st->repaint();
       } else EndDialog(hwnd, 0);
       return 1;
     }

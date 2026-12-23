@@ -227,14 +227,14 @@ void paintArrange(State *st, const Gfx &g) {
   addHit(
       st, kTlx, kLT, kTlr, kLB, H_LANES, 0,
       "Click selects, Shift-click adds. Drag or arrow up / down moves events to another track, M mutes, Delete removes.");
-  bool dragging = st->drag == 3 && st->dragMoved && st->dragRows != 0;
+  bool dragging = st->dragging(Drag::Events) && st->dragRows != 0;
   std::vector<std::array<double, 4>> ghosts; // where dragged events would land
   for (int vr = 0; vr < kRows; vr++) {
     int ri = st->scrollRow + vr;
     double y = kLT + vr * kRowH;
     if (ri >= nrows) continue;
     const Row &row = st->rows[(size_t)ri];
-    if (row.kind == 1) { // folder
+    if (row.kind == RowKind::Folder) { // folder
       int fi = folderIndex(s, row.folder);
       if (fi < 0) continue;
       Folder &f = s.folders[(size_t)fi];
@@ -251,8 +251,7 @@ void paintArrange(State *st, const Gfx &g) {
       for (auto &t : s.tracks) n += inside(t);
       g.fill(kL + 1, y, kR - 1, y + kRowH, theme().track);
       g.fill(kL + 1, y + kRowH - 1, kR - 1, y + kRowH, kLine);
-      if (st->drag == 4 && st->dragMoved && dropKey(st, st->dropRow) == f.key &&
-          st->dropRow <= (int)st->rows.size() - 1)
+      if (st->dragging(Drag::Tracks) && dropKey(st, st->dropRow) == f.key && st->dropRow <= (int)st->rows.size() - 1)
         g.fill(kL + 1, y, kL + kHdr, y + kRowH - 1, kBlueSoft); // the folder they go into
       if (sub) {                                                // the folder around it runs down on the left
         const Folder *pf = s.folder(f.parent);
@@ -281,7 +280,7 @@ void paintArrange(State *st, const Gfx &g) {
                 g.fill(x0, y + kRowH / 2.0 - 4, std::max(x0 + 1, x1), y + kRowH / 2.0 + 4, mixColor(fc, kPanel, 0.35));
             }
       }
-      bool renaming = st->editKind == 2 && st->editKey == f.key;
+      bool renaming = st->editKind == EditKind::FolderName && st->editKey == f.key;
       double nw = std::min(sub ? 104.0 : 120.0, g.width(st->fBold, f.name) + 12);
       if (!renaming) g.text(st->fBold, kInk, f.name, fx + 28, y, fx + 28 + nw, y + kRowH, DT_LEFT);
       { // "folder · 12 tracks", shorter when the row is narrow
@@ -298,10 +297,10 @@ void paintArrange(State *st, const Gfx &g) {
       continue;
     }
     g.fill(kL + 1, y + kRowH - 1, kR - 1, y + kRowH, kSoft);
-    if (row.kind == 2) { // drop line for new tracks
+    if (row.kind == RowKind::NewTrack) { // drop line for new tracks
       bool hot = dragging && posAtRow(st, ri) <= posAtRow(st, st->scrollRow + kRows) &&
                  st->dragFromPos + st->dragRows >= (int)st->order.size();
-      bool trackDrop = st->drag == 4 && st->dragMoved && st->dropRow > ri;
+      bool trackDrop = st->dragging(Drag::Tracks) && st->dropRow > ri;
       if (trackDrop) g.fill(kL + 1, y, kL + kHdr, y + kRowH - 1, kBlueSoft);
       g.text(st->fBody, hot || trackDrop ? kBlue : kMute,
              trackDrop ? "Outside any folder" : "+ Drop here for a new track", kL + 30, y, kL + kHdr - 6, y + kRowH,
@@ -323,7 +322,7 @@ void paintArrange(State *st, const Gfx &g) {
     if (inF)
       g.fill(kL + (outF ? 17 : 1), y, kL + (outF ? 20 : 4), y + kRowH, inF->color ? rgbToRef(inF->color) : kMute);
     bool trSel = st->selTracks.count(row.track) > 0;
-    bool grabbed = trSel && st->drag == 4 && st->dragMoved;
+    bool grabbed = trSel && st->dragging(Drag::Tracks);
     if (trSel) g.fill(hx + 7, y, kL + kHdr, y + kRowH - 1, kBlueSoft);
     g.fill(hx + 1, y, hx + 7, y + kRowH - 1, on ? tc : theme().off);
     addHit(st, hx + 1, y, hx + 14, y + kRowH, H_TRACK_COLOR, row.track,
@@ -400,7 +399,8 @@ void paintArrange(State *st, const Gfx &g) {
       }
     }
     COLORREF nameC = (on && !grabbed) ? kInk : kMute;
-    if (st->editKind == 4 && st->editTrack == row.track) nameC = trSel ? kBlueSoft : kPanel; // the editor sits on top
+    if (st->editKind == EditKind::TrackName && st->editTrack == row.track)
+      nameC = trSel ? kBlueSoft : kPanel; // the editor sits on top
     double nx = hx + 48;
 
     // The name: smaller regular type; a long name takes two lines, the full name shows in the footer.
@@ -461,8 +461,8 @@ void paintArrange(State *st, const Gfx &g) {
       COLORREF cc = on ? tc : theme().off;
 
       // A light tint of the track color, the waveform in a deeper shade of it.
-      COLORREF tint = mixColor(cc, kPanel, olaaf::darkTheme() ? 0.55 : 0.72);
-      COLORREF wave = olaaf::darkTheme() ? mixColor(cc, RGB(255, 255, 255), 0.15) : mixColor(cc, RGB(0, 0, 0), 0.25);
+      COLORREF tint = mixColor(cc, kPanel, darkTheme() ? 0.55 : 0.72);
+      COLORREF wave = darkTheme() ? mixColor(cc, RGB(255, 255, 255), 0.15) : mixColor(cc, RGB(0, 0, 0), 0.25);
       double cx0 = kTlx + (c.pos - st->viewStart) / spp; // unclipped left edge, for the waveform time
       if (c.excluded) {
         g.box(x0, y0, x1, y1, selected ? kInk : kLine, kPanel);
@@ -482,7 +482,7 @@ void paintArrange(State *st, const Gfx &g) {
         paintWave(st, g, c, x0 + 2, wy, x1 - 1, y1, cx0, spp, wave);
         if (opt.fades) { // smooth fades, the faded part darker (crossfade lines are drawn once the track is done)
           double cx1 = cx0 + c.len / spp, fi = c.fadeIn.len / spp, fo = c.fadeOut.len / spp;
-          COLORREF sh = mixColor(tint, olaaf::darkTheme() ? RGB(0, 0, 0) : kPanel, olaaf::darkTheme() ? 0.45 : 0.6);
+          COLORREF sh = mixColor(tint, darkTheme() ? RGB(0, 0, 0) : kPanel, darkTheme() ? 0.45 : 0.6);
           paintFade(g, cx0, cx0 + fi, y0, y1, c.fadeIn.shape, true, true, sh, kFadeLine);
           paintFade(g, cx1 - fo, cx1, y0, y1, c.fadeOut.shape, false, true, sh, kFadeLine);
         }
@@ -527,7 +527,7 @@ void paintArrange(State *st, const Gfx &g) {
 
           // The earlier event shows under its fade-out curve again, so only the part both fades take away stays dark.
           COLORREF pc = on ? tc : theme().off;
-          COLORREF ptint = mixColor(pc, kPanel, olaaf::darkTheme() ? 0.55 : 0.72);
+          COLORREF ptint = mixColor(pc, kPanel, darkTheme() ? 0.55 : 0.72);
           bool inside = pe - fo >= qs - 1; // the fade-out lies within the overlap
           paintFade(g, pe - fo, pe, y0, y1, p.fadeOut.shape, false, inside, ptint, kFadeLine, true);
           paintFade(g, qs, qs + fi, y0, y1, q.fadeIn.shape, true, false, 0, kFadeLine);
@@ -574,7 +574,7 @@ void paintArrange(State *st, const Gfx &g) {
     }
 
   // Moving tracks: a line where they will land, and what is being carried.
-  if (st->drag == 4 && st->dragMoved && st->dropRow >= 0) {
+  if (st->dragging(Drag::Tracks) && st->dropRow >= 0) {
     int slot = std::min(st->dropRow, nrows - 1);
     double ly = kLT + (slot - st->scrollRow) * kRowH;
     if (ly >= kLT - 1 && ly <= kLB + 1) {
@@ -586,7 +586,7 @@ void paintArrange(State *st, const Gfx &g) {
     }
     std::string what = st->selTracks.size() == 1 ? s.tracks[(size_t)*st->selTracks.begin()].name
                                                  : strprintf("%zu tracks", st->selTracks.size());
-    double my = (st->dragMouseY - st->oy) / st->scale;
+    double my = st->layoutY(st->dragMouseY);
     double w = std::min(200.0, g.width(st->fSmall, what) + 16);
     g.fill(kL + 60, my + 8, kL + 60 + w, my + 28, kBlue);
     g.text(st->fSmall, kWhiteFixed, what, kL + 68, my + 8, kL + 60 + w - 4, my + 28, DT_LEFT);

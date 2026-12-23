@@ -233,7 +233,7 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     buildRows(&st);
     int t = -1;
     if (!st.sel.empty() && imp.findClip(*st.sel.begin(), &t)) {
-      st.drag = 3;
+      st.drag = Drag::Events;
       st.dragMoved = true;
       st.dragFromPos = posOfTrack(&st, t);
       st.dragRows = atoi(dr);
@@ -300,7 +300,7 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     st.palY0 = 270;
   } else if (palTrack == -9) { // dragging two track names onto the first folder
     st.selTracks = {2, 3};
-    st.drag = 4;
+    st.drag = Drag::Tracks;
     st.dragMoved = true;
     buildRows(&st);
     st.dropRow = 1;

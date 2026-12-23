@@ -10,9 +10,23 @@
 #include "layout.h"
 #include "playback.h"
 #include "rows.h"
+#include "session_info.h"
 #include "state.h"
 
 namespace olaaf {
+
+// Shows the whole AAF (see view.h).
+void fitView(State *st) {
+  double a, b;
+  sessionRange(st->imp->session(), &a, &b);
+  st->viewStart = a - (b - a) * 0.02;
+  st->viewLen = (b - a) * 1.04;
+}
+
+// Scrolls a row into view (see view.h).
+void scrollToRow(State *st, int row) {
+  if (row >= 0 && (row < st->scrollRow || row >= st->scrollRow + kRows)) st->scrollRow = std::max(0, row - kRows / 2);
+}
 
 // Z: zooms to the selected events (their length fills the lanes) and puts the playhead at their start.
 void zoomToSelection(State *st) {
@@ -33,20 +47,17 @@ void zoomToSelection(State *st) {
   double len = std::max(0.2, b - a), pad = len * 0.04;
   st->viewStart = a - pad;
   st->viewLen = len + 2 * pad;
-  bool was = st->playTL;
-  if (was || st->playClip) stopPlay(st);
+  if (st->playTL || st->playClip) stopPlay(st);
   st->playhead = a;
   if (firstTrack >= 0) { // its track in view too
     buildRows(st);
-    int r = rowOfPos(st, posOfTrack(st, firstTrack));
-    if (r >= 0 && (r < st->scrollRow || r >= st->scrollRow + kRows)) st->scrollRow = std::max(0, r - kRows / 2);
+    scrollToRow(st, rowOfPos(st, posOfTrack(st, firstTrack)));
   }
 }
 
 // Horizontal zoom by `factor` (< 1 zooms in), keeping the time under layout x `ax` in place.
 void zoomBy(State *st, double factor, double ax) {
-  double tlw = kTlr - kTlx;
-  double rel = std::max(0.0, std::min(1.0, (ax - kTlx) / tlw));
+  double rel = std::max(0.0, std::min(1.0, (ax - kTlx) / (kTlr - kTlx)));
   double t = st->viewStart + rel * st->viewLen;
   double total = std::max(1.0, st->rangeB - st->rangeA);
   double len = std::max(0.5, std::min(st->viewLen * factor, total * 1.5));

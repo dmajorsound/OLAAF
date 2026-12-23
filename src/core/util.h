@@ -87,6 +87,9 @@ void indexFolder(const std::string &dir, int maxDepth, std::vector<std::pair<std
 
 // ---- Text ----
 
+// Joins the parts with `separator` between them.
+std::string joinText(const std::vector<std::string> &parts, const std::string &separator);
+
 // printf into a std::string (up to 4095 characters).
 std::string strprintf(const char *fmt, ...);
 

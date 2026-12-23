@@ -84,7 +84,7 @@ void updateClick(State *st) {
     updateDownloadStart(true);
     SetTimer(st->hwnd, kDlTimer, 300, NULL);
   }
-  InvalidateRect(st->hwnd, NULL, FALSE);
+  st->repaint();
 }
 
 // A right-click on the update note: a menu with download and install, download only, the download folder and the
@@ -118,7 +118,27 @@ void updateMenu(State *st, POINT screen) {
     std::string p;
     if (pickFolder(st->hwnd, "OLAAF: choose where updates are downloaded to", dir, &p)) setUpdateFolder(p, true);
   } else if (cmd == 6) openWebPage(st->updUrl);
-  InvalidateRect(st->hwnd, NULL, FALSE);
+  st->repaint();
+}
+
+// Called on the update check timer: the check runs in the background. A newer OLAAF shows its note and starts to blink;
+// without an answer the window stops asking after 20 times.
+void updateCheckTick(State *st) {
+  std::string tag, url;
+  const int state = updateCheckState(&tag, &url); // 0 still asking, 1 there is a newer one, 2 there is none
+  if (state == 1) {
+    st->updTag = tag;
+    st->updUrl = url;
+    SetTimer(st->hwnd, kBlinkTimer, 700, NULL);
+    st->repaint();
+  }
+  if (state != 0 || ++st->updPolls > 20) KillTimer(st->hwnd, kUpdTimer);
+}
+
+// Called on the blink timer: the dot of the update note goes on or off.
+void updateBlinkTick(State *st) {
+  st->blinkOn = !st->blinkOn;
+  st->repaint();
 }
 
 // Called on the download timer: repaints the percentage, and stops the timers once the download is there or failed.
@@ -130,7 +150,7 @@ void updatePoll(State *st) {
     KillTimer(st->hwnd, kBlinkTimer); // no more blinking once it is there or failed
     st->blinkOn = true;
   }
-  InvalidateRect(st->hwnd, NULL, FALSE);
+  st->repaint();
 }
 
 } // namespace olaaf
