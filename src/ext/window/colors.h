@@ -26,7 +26,7 @@ const COLORREF kWhiteFixed = RGB(0xff, 0xff, 0xff);
 
 // Text on the blue accent: white in light mode, near-black on the brighter dark-mode blue.
 #define kWhite (olaaf::darkTheme() ? RGB(0x12, 0x1a, 0x26) : kWhiteFixed)
-#define kWarn (olaaf::darkTheme() ? RGB(0xf0, 0xb2, 0x4a) : RGB(0xc7, 0x7c, 0x0e))
+#define kWarn ((COLORREF)(olaaf::darkTheme() ? RGB(0xf0, 0xb2, 0x4a) : RGB(0xc7, 0x7c, 0x0e)))
 #define kPop (olaaf::darkTheme() ? mixColor(kPanel, kInk, 0.05) : kPanel) // light: white like the window
 #define kFadeLine (mixColor(kInk, kPanel, 0.45))                          // fade curves: quieter than text
 #define kCounterBg kPanel

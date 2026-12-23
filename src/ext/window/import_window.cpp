@@ -71,15 +71,7 @@ namespace olaaf {
 // Paints the whole import dialog, from the bottom layer up: the bars and the arrange window, then the questions,
 // popovers and panels, the footer, help, the look menu and the stereo meter on top.
 void paintImportWindow(State *st, HDC dc) {
-  Gfx g{dc, st->scale, st->ox, st->oy};
-  st->hits.clear();
-  RECT cr;
-  GetClientRect(st->hwnd, &cr);
-  {
-    HBRUSH br = CreateSolidBrush(kFace);
-    FillRect(dc, &cr, br);
-    DeleteObject(br);
-  }
+  const Gfx g = beginPaint(st, dc);
   paintTopBar(st, g);
   paintArrange(st, g);
   paintEventBar(st, g);

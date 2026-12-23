@@ -27,7 +27,7 @@
 #include "moves.h"
 #include "rows.h"
 #include "session_info.h"
-#include "start_window.h"
+#include "start_view.h"
 #include "state.h"
 #include "stereo_meter.h"
 #include "view.h"
@@ -59,7 +59,7 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     if (getenv("OLAAF_LOGOPEN")) ss.logOpen = true;
     if (getenv("OLAAF_LOGBLINK")) ss.logBlinkOn = false;
     if (getenv("OLAAF_LOGNOTE")) ss.logNote = getenv("OLAAF_LOGNOTE");
-    relayoutStart(&ss);
+    relayout(&ss, kStartW, kStartH);
     paintStart(&ss, dc);
     freeFonts(&ss);
     return;

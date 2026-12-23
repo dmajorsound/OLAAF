@@ -57,9 +57,7 @@ void paintRules(State *st, const Gfx &g) {
   const double w = 520, rowH = 50;
   double h = 60 + rules.size() * rowH + 16 + 52 + 62 + 32 + 18;
   double l = std::min(st->optsBtn.r - 60, kR - w), t = kTopH - 6;
-  g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 12, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
-  g.rbox(l, t, l + w, t + h, 12, kLine, kPop);
-  addHit(st, l, t, l + w, t + h, H_RULES_BG, 0);
+  popover(st, g, l, t, l + w, t + h, 12, H_RULES_BG);
   g.text(st->fBold, kInk, "Sorting tracks into folders", l + 16, t + 12, l + w - 60, t + 32, DT_LEFT);
   g.text(st->fSmall, kMute, "A track goes into the folder when its name holds one of the words.", l + 16, t + 32,
          l + w - 60, t + 50, DT_LEFT);

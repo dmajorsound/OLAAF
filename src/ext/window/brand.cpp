@@ -5,6 +5,10 @@
 
 #include "brand.h"
 
+#include <algorithm>
+#include <string>
+#include <utility>
+
 #include "../theme.h"
 #include "../update.h"
 #include "colors.h"
@@ -23,7 +27,7 @@ void paintThemeMenu(State *st, const Gfx &g) {
                                 "A white interface."};
   double w = 190, rh = 30, h = 3 * rh + 40;
   double l = 10, r = l + w, t = kTopH - 8, b = t + h;
-  g.rfill(l - 1, t + 2, r + 3, b + 5, 10, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
+  g.rfill(l - 1, t + 2, r + 3, b + 5, 10, shadowColor());
   g.rbox(l, t, r, b, 10, kLine, kPop);
   addHit(st, l, t, r, b, H_THEME_BG, 0);
   g.text(st->fSmall, kMute, "Interface", l + 14, t + 8, r - 10, t + 30, DT_LEFT);
@@ -48,7 +52,7 @@ void pickTheme(State *st, int m) {
 }
 
 // Draws the OLAAF mark, the name and the version at the top left, centered on `mid`.
-void paintBrand(State *st, const Gfx &g, double mid) {
+static void paintBrand(State *st, const Gfx &g, double mid) {
   // Dark tile like the Ahh! and Alfred icons, in light and dark mode alike.
   const COLORREF tile = RGB(0x20, 0x21, 0x25);
   g.rbox(16, mid - 15, 46, mid + 15, 7, RGB(0x3A, 0x3B, 0x41), tile);
@@ -77,6 +81,14 @@ void paintBrand(State *st, const Gfx &g, double mid) {
   }
   g.textBase(st->fWord, kInk, "OLAAF", 56, mid - 15 + 20 * 0.705);
   g.textBase(st->fTiny, kMute, "V " OLAAF_VERSION_STRING, 57, mid + 15);
+}
+
+double paintBrandButton(State *st, const Gfx &g, double mid, std::string tip) {
+  const double right = 56 + std::max(60.0, std::min(90.0, g.width(st->fWord, "OLAAF")));
+  if (st->themeMenu) g.rbox(10, mid - 21, right + 6, mid + 21, 8, kBlue, kBlueSoft); // the menu is open
+  addHit(st, 10, mid - 21, right + 6, mid + 21, H_THEME, 0, std::move(tip));
+  paintBrand(st, g, mid);
+  return right;
 }
 
 } // namespace olaaf

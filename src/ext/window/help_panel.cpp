@@ -31,9 +31,7 @@ void paintHelp(State *st, const Gfx &g) {
   // Three blocks left, one right; drawn over everything (footer too), always inside the window.
   const double rowH = 26, w = 860, h = 74 + (24 + 3 * rowH + 10) + (24 + 6 * rowH + 10) + (24 + 8 * rowH + 10) + 52;
   double l = (W - w) / 2, t = std::max(8.0, std::min(kTopH + 6, H - h - 8));
-  g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 16, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
-  g.rbox(l, t, l + w, t + h, 16, kLine, kPop);
-  addHit(st, l, t, l + w, t + h, H_HELP_BG, 0);
+  popover(st, g, l, t, l + w, t + h, 16, H_HELP_BG);
   g.text(st->fHead, kInk, "Help and keyboard shortcuts", l + 24, t + 16, l + w - 200, t + 40, DT_LEFT);
   g.text(st->fSmall, kMute, "The same keys on Mac and Windows. Hover over anything in OLAAF for a short hint.", l + 24,
          t + 40, l + w - 60, t + 58, DT_LEFT);

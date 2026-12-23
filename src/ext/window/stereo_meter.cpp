@@ -88,11 +88,9 @@ void paintGonio(State *st, const Gfx &g) {
   if (!st->gonioOpen || !selectionStereo(st)) return;
   double w = 248, h = 330;
   double l = kR - w - 14, t = kLB - h - 10;
-  g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 14, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
-  g.rbox(l, t, l + w, t + h, 14, kLine, kPop);
-  addHit(st, l, t, l + w, t + h, H_GONIO_BG, 0,
-         "Goniometer and correlation of the event that plays. Up = mono, sideways = wide, a flat line or red = "
-         "one channel inverted.");
+  popover(st, g, l, t, l + w, t + h, 14, H_GONIO_BG, kLine,
+          "Goniometer and correlation of the event that plays. Up = mono, sideways = wide, a flat line or red = "
+          "one channel inverted.");
   g.text(st->fBold, kInk, "Stereo", l + 16, t + 10, l + w - 40, t + 32, DT_LEFT);
   button(st, g, l + w - 36, t + 9, l + w - 12, t + 33, "\xc3\x97", H_GONIO_CLOSE, 0, "Close the stereo meter.");
 

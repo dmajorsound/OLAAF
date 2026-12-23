@@ -4,7 +4,7 @@
 // The OLAAF mark, name and version at the top left, and the look menu that opens under it.
 
 #pragma once
-#include <algorithm>
+#include <string>
 
 #include "gfx.h"
 #include "state.h"
@@ -18,12 +18,8 @@ void paintThemeMenu(State *st, const Gfx &g);
 // A pick from the look menu: the look changes at once and is kept for both windows.
 void pickTheme(State *st, int m);
 
-// Returns the right edge of the brand (mark and name) at the top left.
-inline double brandRight(State *st, const Gfx &g) {
-  return 56 + std::max(60.0, std::min(90.0, g.width(st->fWord, "OLAAF")));
-}
-
-// Draws the OLAAF mark, the name and the version at the top left, centered on `mid`.
-void paintBrand(State *st, const Gfx &g, double mid);
+// Draws the OLAAF mark, name and version at the top left, centered on `mid`, and registers them: a click opens the look
+// menu. Returns their right edge.
+double paintBrandButton(State *st, const Gfx &g, double mid, std::string tip);
 
 } // namespace olaaf

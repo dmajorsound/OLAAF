@@ -162,9 +162,7 @@ void combineSelected(State *st) {
   }
   if (st->selTracks.size() == 1) { // one track: combine with its .L / .R partner, or split a combined one
     int t = *st->selTracks.begin();
-    if (t >= 0 && t < (int)s.tracks.size() &&
-        (s.tracks[(size_t)t].isCombined() ||
-         st->imp->stereoPartner(t) >= 0)) {
+    if (t >= 0 && t < (int)s.tracks.size() && (s.tracks[(size_t)t].isCombined() || st->imp->stereoPartner(t) >= 0)) {
       pushUndo(st);
       toggleStereo(st, t);
       return;

@@ -6,7 +6,9 @@
 #pragma once
 #include <string>
 
+#include "colors.h"
 #include "gfx.h"
+#include "layout.h"
 #include "state.h"
 
 namespace olaaf {
@@ -18,13 +20,25 @@ void makeFonts(State *st);
 void freeFonts(State *st);
 
 // Works out the zoom and the centered origin for the window's current size, and makes new fonts when the scale changed.
-void relayout(State *st);
+// `width` and `height` are the size the window is laid out at.
+void relayout(State *st, double width = W, double height = H);
+
+// Starts painting the window: forgets the clickable areas of the last time and fills the background.
+Gfx beginPaint(State *st, HDC dc);
 
 // Converts a rectangle from layout to device pixels.
 RECT devRect(State *st, double l, double t, double r, double b);
 
 // Registers a clickable area (in layout pixels) with its id, index and hint.
 void addHit(State *st, double l, double t, double r, double b, int id, int idx, std::string tip = {});
+
+// Returns the color of the soft shadow under popovers.
+COLORREF shadowColor();
+
+// Draws the empty panel of a popover with its shadow and registers it as `id`, so clicks on it do not reach what is
+// under it.
+void popover(State *st, const Gfx &g, double l, double t, double r, double b, double radius, int id,
+             COLORREF line = kLine, std::string tip = {});
 
 // Draws a 16 x 16 checkbox and registers it, with a little extra room around it for the mouse.
 void checkbox(State *st, const Gfx &g, double x, double y, bool on, int id, int idx, std::string tip);

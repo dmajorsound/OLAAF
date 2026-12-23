@@ -50,24 +50,34 @@ void freeFonts(State *st) {
   }
 }
 
-// The layout is drawn at a fixed size (W x H) and zoomed to the window: everything, type included, grows with the
+// The layout is drawn at a fixed size and zoomed to the window: everything, type included, grows with the
 // window. The zoomed layout is centered in the window.
 // Works out the zoom and the centered origin for the window's current size, and makes new fonts when the scale
 // changed.
-void relayout(State *st) {
+void relayout(State *st, double width, double height) {
   RECT cr;
   GetClientRect(st->hwnd, &cr);
-  double zx = cr.right / (W * st->base), zy = cr.bottom / (H * st->base);
+  double zx = cr.right / (width * st->base), zy = cr.bottom / (height * st->base);
   double zoom = std::max(0.5, std::min(zx, zy));
   double scale = st->base * zoom;
-  st->ox = std::max(0.0, std::floor((cr.right - W * scale) / 2));
-  st->oy = std::max(0.0, std::floor((cr.bottom - H * scale) / 2));
+  st->ox = std::max(0.0, std::floor((cr.right - width * scale) / 2));
+  st->oy = std::max(0.0, std::floor((cr.bottom - height * scale) / 2));
   if (std::fabs(scale - st->scale) > 1e-6 || !st->fBody) {
     st->scale = scale;
     freeFonts(st);
     makeFonts(st);
     if (st->tcEdit) SendMessage(st->tcEdit, WM_SETFONT, (WPARAM)st->fBody, 0);
   }
+}
+
+Gfx beginPaint(State *st, HDC dc) {
+  st->hits.clear();
+  RECT all;
+  GetClientRect(st->hwnd, &all);
+  HBRUSH brush = CreateSolidBrush(kFace);
+  FillRect(dc, &all, brush);
+  DeleteObject(brush);
+  return {dc, st->scale, st->ox, st->oy};
 }
 
 // Converts a rectangle from layout to device pixels.
@@ -84,6 +94,15 @@ void addHit(State *st, double l, double t, double r, double b, int id, int idx, 
   h.idx = idx;
   h.tip = std::move(tip);
   st->hits.push_back(std::move(h));
+}
+
+COLORREF shadowColor() { return mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10); }
+
+void popover(State *st, const Gfx &g, double l, double t, double r, double b, double radius, int id, COLORREF line,
+             std::string tip) {
+  g.rfill(l - 1, t + 2, r + 3, b + 6, radius, shadowColor());
+  g.rbox(l, t, r, b, radius, line, kPop);
+  addHit(st, l, t, r, b, id, 0, std::move(tip));
 }
 
 // Draws a 16 x 16 checkbox and registers it, with a little extra room around it for the mouse.

@@ -7,15 +7,8 @@
 
 #pragma once
 #include "../theme.h"
-#include "state.h"
 
 namespace olaaf {
-
-// Works out the start window's zoom and centered origin for its size, and makes new fonts when the scale changed.
-void relayoutStart(State *st);
-
-// Paints the start window: the brand, the three steps, the recent AAFs, the button and the footer.
-void paintStart(State *st, HDC dc);
 
 // Returns the start window, or nullptr when it is not open.
 HWND startWindowHwnd();

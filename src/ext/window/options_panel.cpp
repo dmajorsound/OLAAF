@@ -54,7 +54,7 @@ void paintOptions(State *st, const Gfx &g) {
   double ph = 426;
 
   // Shadow, then the panel.
-  g.rfill(px - 1, py + 1, px + kOpW + 3, py + ph + 5, 12, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
+  g.rfill(px - 1, py + 1, px + kOpW + 3, py + ph + 5, 12, shadowColor());
   g.rbox(px, py, px + kOpW, py + ph, 12, kLine, kPop);
   addHit(st, px, py, px + kOpW, py + ph, H_OPTS_BG, 0);
   double y = py + 4;

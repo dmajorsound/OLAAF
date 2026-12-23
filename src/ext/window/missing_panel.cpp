@@ -36,9 +36,7 @@ void paintMissing(State *st, const Gfx &g) {
   double w = 560, rowH = 40, h = 64 + shown * rowH + (scrolls ? 22 : 0) + 52;
   double l = st->missingX > 0 ? st->missingX : kL, t = kTopH - 6;
   if (l + w > kR) l = kR - w;
-  g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 12, mixColor(kFace, RGB(0, 0, 0), darkTheme() ? 0.35 : 0.10));
-  g.rbox(l, t, l + w, t + h, 12, kLine, kPop);
-  addHit(st, l, t, l + w, t + h, H_MISS_BG, 0);
+  popover(st, g, l, t, l + w, t + h, 12, H_MISS_BG);
   g.text(st->fBold, kInk, strprintf("%zu media file%s missing", miss.size(), miss.size() == 1 ? "" : "s"), l + 16,
          t + 12, l + w - 16, t + 32, DT_LEFT);
   g.text(st->fSmall, kMute, "Locate one file and OLAAF also looks for the others in its folder.", l + 16, t + 32,
