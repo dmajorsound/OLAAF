@@ -22,46 +22,48 @@
 
 namespace olaaf {
 
+static const COLORREF kPanLine = RGB(0x8E, 0x44, 0xAD); // purple: orange is the DX folder color
+
+// Draws a curve over the timeline from x0 to x1, one short line every two pixels. `yAt` returns its height at a time.
+template <class YAt>
+static void paintCurve(const State *st, const Gfx &g, double x0, double x1, double spp, const Pen &pen, YAt yAt) {
+  double lastX = 0, lastY = 0;
+  bool first = true;
+  for (double x = x0; x <= x1; x += 2) {
+    const double y = yAt(st->viewStart + (x - kTlx) * spp);
+    if (!first) g.line(lastX, lastY, x, y, pen);
+    first = false;
+    lastX = x;
+    lastY = y;
+  }
+}
+
 // Draws a track's automation over its lane. `mask`: 1 volume, 2 pan. `always` draws the pan line even when the track
 // sits in the center (P on that track).
 void paintAutomation(State *st, const Gfx &g, const Track &tr, double y, double spp, int mask, bool always) {
   const ImportOptions &opt = *st->opt;
-  double top = y + 4, bot = y + kRowH - 5;
-  auto volY = [&](double gain) {
-    double db = gain > 1e-6 ? 20.0 * std::log10(gain) : -60.0;
-    double n = std::max(0.0, std::min(1.0, (db + 60.0) / 72.0));
-    return bot - n * (bot - top);
+  const double top = y + 4, height = kRowH - 9, bottom = top + height;
+  auto volumeY = [&](double gain) { // -60 to +12 dB
+    const double db = gain > 1e-6 ? 20.0 * std::log10(gain) : -60.0;
+    return bottom - std::max(0.0, std::min(1.0, (db + 60.0) / 72.0)) * height;
   };
-  const COLORREF panC = RGB(0x8E, 0x44, 0xAD); // purple: orange is the DX folder color
-  bool hasPan = (mask & 2) && (always || !tr.panEnv.empty() || std::fabs(tr.pan) > 1e-4);
-  double px = -1, pv = 0, pp = 0;
-  for (double x = kTlx + 1; x <= kTlr - 1; x += 2) {
-    double t = st->viewStart + (x - kTlx) * spp;
-    double v = volY(st->imp->trackVolumeAt(tr, t, opt));
-    double pn = (top + bot) / 2 - envelopeAt(tr.panEnv, t, tr.pan) * (bot - top) / 2;
-    if (px >= 0) {
-      if (mask & 1) g.line(px, pv, x, v, kBlue);
-      if (hasPan) g.line(px, pp, x, pn, panC);
-    }
-    px = x;
-    pv = v;
-    pp = pn;
-  }
+
+  if (mask & 1)
+    paintCurve(st, g, kTlx + 1, kTlr - 1, spp, Pen(kBlue, std::max(1, g.S(1))),
+               [&](double t) { return volumeY(st->imp->trackVolumeAt(tr, t, opt)); });
+  if ((mask & 2) && (always || !tr.panEnv.empty() || std::fabs(tr.pan) > 1e-4))
+    paintCurve(st, g, kTlx + 1, kTlr - 1, spp, Pen(kPanLine, std::max(1, g.S(1))),
+               [&](double t) { return top + height / 2 - envelopeAt(tr.panEnv, t, tr.pan) * height / 2; });
 
   // Clip automation that stays on the items: a thin line inside each clip.
-  if ((mask & 1) && opt.clipGain && !opt.clipGainToTrack)
-    for (auto &c : tr.clips) {
-      if (c.excluded || c.gainEnv.empty()) continue;
-      double x0 = kTlx + (c.pos - st->viewStart) / spp, x1 = kTlx + (c.pos + c.len - st->viewStart) / spp;
-      double lx = -1, lv = 0;
-      for (double x = std::max(x0, kTlx + 1); x <= std::min(x1, kTlr - 1); x += 2) {
-        double t = st->viewStart + (x - kTlx) * spp - c.pos;
-        double v = volY(c.gain * envelopeAt(c.gainEnv, t, 1.0));
-        if (lx >= 0) g.line(lx, lv, x, v, kInk);
-        lx = x;
-        lv = v;
-      }
-    }
+  if (!(mask & 1) || !opt.clipGain || opt.clipGainToTrack) return;
+  const Pen ink(kInk, std::max(1, g.S(1)));
+  for (const Clip &c : tr.clips) {
+    if (c.excluded || c.gainEnv.empty()) continue;
+    const double x0 = kTlx + (c.pos - st->viewStart) / spp, x1 = x0 + c.len / spp;
+    paintCurve(st, g, std::max(x0, kTlx + 1), std::min(x1, kTlr - 1), spp, ink,
+               [&](double t) { return volumeY(c.gain * envelopeAt(c.gainEnv, t - c.pos, 1.0)); });
+  }
 }
 
 // Returns the gain of REAPER's fade shapes at t from 0 to 1 (as a fade in).

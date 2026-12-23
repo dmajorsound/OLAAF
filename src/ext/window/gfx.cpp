@@ -70,12 +70,14 @@ double Gfx::width(HFONT f, const std::string &str) const {
 
 // Draws a straight line.
 void Gfx::line(double x1, double y1, double x2, double y2, COLORREF c, double width) const {
-  HPEN p = CreatePen(PS_SOLID, std::max(1, S(width)), c);
-  HGDIOBJ old = SelectObject(dc, p);
+  line(x1, y1, x2, y2, Pen(c, std::max(1, S(width))));
+}
+
+void Gfx::line(double x1, double y1, double x2, double y2, const Pen &pen) const {
+  HGDIOBJ old = SelectObject(dc, (HPEN)pen);
   MoveToEx(dc, X(x1), Y(y1), NULL);
   LineTo(dc, X(x2), Y(y2));
   SelectObject(dc, old);
-  DeleteObject(p);
 }
 
 // Rounded rectangles, filled and with a 1 px border, smooth on Windows and macOS (round.h).

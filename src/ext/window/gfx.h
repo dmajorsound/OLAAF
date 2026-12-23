@@ -27,6 +27,19 @@ private:
   HBRUSH brush_;
 };
 
+// A pen for many lines in one color, deleted with this object. The width is in device pixels.
+class Pen {
+public:
+  explicit Pen(COLORREF c, int width = 1) : pen_(CreatePen(PS_SOLID, width, c)) {}
+  ~Pen() { DeleteObject(pen_); }
+  Pen(const Pen &) = delete;
+  Pen &operator=(const Pen &) = delete;
+  operator HPEN() const { return pen_; }
+
+private:
+  HPEN pen_;
+};
+
 // Drawing in layout pixels: every call scales by `s` and shifts by the origin, so the painting code never deals with
 // device pixels.
 struct Gfx {
@@ -58,6 +71,7 @@ struct Gfx {
 
   // Draws a straight line.
   void line(double x1, double y1, double x2, double y2, COLORREF c, double width = 1) const;
+  void line(double x1, double y1, double x2, double y2, const Pen &pen) const;
 
   // Rounded rectangles, filled and with a 1 px border, smooth on Windows and macOS (round.h).
   void rfill(double l, double t, double r, double b, double rad, COLORREF c) const;
