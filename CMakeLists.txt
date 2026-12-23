@@ -32,7 +32,8 @@ endif()
 # ---- olAAF core
 add_library(olaaf_core STATIC
   src/core/aaf_reader.cpp
-  src/core/audiofile.cpp
+  src/core/audio_convert.cpp
+  src/core/bwf_writer.cpp
   src/core/choices.cpp
   src/core/envelope.cpp
   src/core/importer.cpp
@@ -43,6 +44,8 @@ add_library(olaaf_core STATIC
   src/core/media_finder.cpp
   src/core/media_preparer.cpp
   src/core/model.cpp
+  src/core/mxf_reader.cpp
+  src/core/pcm_file.cpp
   src/core/peaks.cpp
   src/core/reels.cpp
   src/core/report.cpp
@@ -50,7 +53,9 @@ add_library(olaaf_core STATIC
   src/core/track_chunks.cpp
   src/core/track_names.cpp
   src/core/track_template.cpp
-  src/core/util.cpp)
+  src/core/util.cpp
+  src/core/video_timecode.cpp
+  src/core/wav_aiff_reader.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(olaaf_core PUBLIC aaf Threads::Threads)
 if(WIN32)

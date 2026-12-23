@@ -74,6 +74,9 @@ public:
   int64_t read(int64_t frame, int64_t n, unsigned char *out);
 
 private:
+  void findPacket(int64_t frame);
+  int64_t readAes3(const PcmSeg &packet, int64_t first, int64_t n, unsigned char *out);
+
   FILE *f_ = nullptr;
   PcmInfo in_;
   size_t seg_ = 0; // the packet read last (reading goes forward)
