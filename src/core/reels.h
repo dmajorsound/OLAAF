@@ -23,6 +23,9 @@ std::vector<std::string> reelNumberLabels(const std::vector<std::string> &names)
 // "Rolle_1", "Rolle_2".
 std::vector<std::string> reelShortLabels(const std::vector<std::string> &names);
 
+// Returns a track name in the form in which the names of two reels are compared.
+std::string trackNameKey(const std::string &name);
+
 // True when two reels land on top of each other (start and end in REAPER time).
 bool reelsOverlap(double a0, double a1, double b0, double b1);
 

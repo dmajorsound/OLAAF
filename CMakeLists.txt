@@ -32,6 +32,7 @@ endif()
 # ---- olAAF core
 add_library(olaaf_core STATIC
   src/core/aaf_reader.cpp
+  src/core/aaf_translator.cpp
   src/core/audio_convert.cpp
   src/core/bwf_writer.cpp
   src/core/choices.cpp
@@ -47,6 +48,7 @@ add_library(olaaf_core STATIC
   src/core/mxf_reader.cpp
   src/core/pcm_file.cpp
   src/core/peaks.cpp
+  src/core/reel_combiner.cpp
   src/core/reels.cpp
   src/core/report.cpp
   src/core/sort_rules.cpp
