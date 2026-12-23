@@ -125,9 +125,6 @@ bool showImportDialog(HWND parent, Importer &imp, ImportOptions &opt, const Dial
 HWND openImportDialog(HWND parent, Importer &imp, ImportOptions &opt, const DialogHost &host,
                       std::function<void(bool accepted)> onClose);
 
-// Stores the extension's module handle, needed to create the windows; called once when the extension loads.
-void dialogSetInstance(void *hInstance);
-
 // For REAPER's accelerator hook ("accelerator" plugin_register): handles the keys while the import dialog is open,
 // so REAPER's own shortcuts do not take them. Returns 1 when the dialog used the key, -1 when the window gets it
 // without REAPER (the start window), and 0 to leave it to REAPER.

@@ -31,6 +31,15 @@ inline std::wstring olWide(const char *s) {
   return w;
 }
 
+// Converts UTF-16 from the Windows API to UTF-8.
+inline std::string olNarrow(const wchar_t *w) {
+  int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+  std::string s(n > 0 ? (size_t)n : 1, '\0');
+  if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, NULL, NULL);
+  s.pop_back(); // the closing zero
+  return s;
+}
+
 // Draws UTF-8 text with DrawText's formatting flags.
 inline int olDrawText(HDC dc, const char *s, RECT *rc, UINT fmt) {
   std::wstring w = olWide(s);
@@ -42,9 +51,7 @@ inline void olSetText(HWND h, const char *s) { SetWindowTextW(h, olWide(s).c_str
 inline std::string olGetText(HWND h) {
   wchar_t buf[1024] = {0};
   GetWindowTextW(h, buf, 1024);
-  char out[4096] = {0};
-  WideCharToMultiByte(CP_UTF8, 0, buf, -1, out, sizeof(out), NULL, NULL);
-  return out;
+  return olNarrow(buf);
 }
 #else
 // SWELL takes UTF-8 directly: the same helpers are thin wrappers.

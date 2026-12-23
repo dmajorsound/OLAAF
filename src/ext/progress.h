@@ -24,7 +24,4 @@ namespace olaaf {
 // is set when the user pressed Cancel.
 bool runWithProgress(HWND parent, const std::function<bool(const Progress &)> &work, bool *cancelled);
 
-// Stores the extension's module handle, needed to create the window. Called once at load.
-void progressSetInstance(void *hInstance);
-
 } // namespace olaaf

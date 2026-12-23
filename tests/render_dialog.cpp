@@ -5,7 +5,7 @@
 // functions are replaced by stand-ins that write SVG elements, and the text is measured with Mulish's real advance
 // widths, so the picture lines up like the real window.
 //   render_dialog <AAF> <output.svg> [palette track] [dark]
-// Environment variables pick the state to draw (see dialogPaintTest in dialog.cpp): OLAAF_START, OLAAF_DL,
+// Environment variables pick the state to draw (see dialogPaintTest in window/paint_test.cpp): OLAAF_START, OLAAF_DL,
 // OLAAF_NOASSET, OLAAF_ZOOM, OLAAF_FONT, OLAAF_MONO and OLAAF_LOG / OLAAF_LOGMINOR (error log entries, see below).
 
 #include <cmath>
@@ -24,7 +24,7 @@
 #undef min
 #undef max
 
-// The test entry point in dialog.cpp, only built with OLAAF_DIALOG_TEST.
+// The test entry point in window/paint_test.cpp, only built with OLAAF_DIALOG_TEST.
 namespace olaaf {
 void dialogPaintTest(Importer &, ImportOptions &, HDC, int, const char *);
 }

@@ -31,6 +31,7 @@ extern char **environ;
 #include "progress.h"
 #include "dialog.h"
 #include "errorlog.h"
+#include "native_window.h"
 #include "theme.h"
 #include "update.h"
 
@@ -1399,8 +1400,7 @@ extern "C" REAPER_PLUGIN_DLL_EXPORT int REAPER_PLUGIN_ENTRYPOINT(REAPER_PLUGIN_H
   moveOldOlaafFolder();
   cleanOldTempFolders();
   errorLogInit(); // also notes a REAPER session that ended while OLAAF was busy
-  progressSetInstance((void *)hInstance);
-  dialogSetInstance((void *)hInstance);
+  setModuleInstance((void *)hInstance);
 
   // Why (2026-12-09, 1.0.2, commit 2f47823): the action's name in the action list stayed the same when the menu
   // moved.

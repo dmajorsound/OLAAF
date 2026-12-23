@@ -20,18 +20,19 @@
 
 #include "progress.h"
 #include "errorlog.h"
+#include "native_window.h"
 #include "update.h"
 #include "theme.h"
 #include "logo.h"
 #include "fonts.h"
 
 // macOS and Linux: SWELL builds the (empty) dialog from this resource; everything in it is drawn by hand.
+#define IDD_OLAAF_PROGRESS 4711
 #ifndef _WIN32
 #include "../../third_party/reaper-sdk/WDL/swell/swell-dlggen.h"
 #ifndef SWELL_DLG_WS_DEFAULT_SCALING
 #define SWELL_DLG_WS_DEFAULT_SCALING 0
 #endif
-#define IDD_OLAAF_PROGRESS 4711
 // SWELL's resource macros are not C++ statements, so clang-format leaves this block as it is.
 // clang-format off
 SWELL_DEFINE_DIALOG_RESOURCE_BEGIN(IDD_OLAAF_PROGRESS, SWELL_DLG_WS_FLIPPED | SWELL_DLG_WS_NOAUTOSIZE | SWELL_DLG_WS_OPAQUE,
@@ -46,22 +47,7 @@ SWELL_DEFINE_DIALOG_RESOURCE_END(IDD_OLAAF_PROGRESS)
 #undef min
 #undef max
 
-// The window keeps a pointer to its state in its user data: pointer sized on Windows, a LONG in SWELL.
-#ifdef _WIN32
-#define OL_GETUSER(h) GetWindowLongPtr(h, GWLP_USERDATA)
-#define OL_SETUSER(h, v) SetWindowLongPtr(h, GWLP_USERDATA, (LONG_PTR)(v))
-#else
-#define OL_GETUSER(h) GetWindowLong(h, GWL_USERDATA)
-#define OL_SETUSER(h, v) SetWindowLong(h, GWL_USERDATA, (LONG_PTR)(v))
-#endif
-
 namespace olaaf {
-
-// The extension's module handle, needed to create the dialog.
-static void *g_hInst = nullptr;
-
-// Stores the module handle; called once when the extension loads.
-void progressSetInstance(void *h) { g_hInst = h; }
 
 namespace {
 
@@ -249,28 +235,13 @@ void paint(HWND hwnd, HDC dc, Ui *ui) {
 // The window's message handler: sets up size and fonts, repaints 25 times a second until the work is done, and turns
 // a click on Cancel, Esc or closing the window into a cancel request.
 INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-  Ui *ui = (Ui *)OL_GETUSER(hwnd);
+  Ui *ui = (Ui *)windowData(hwnd);
   switch (msg) {
   case WM_INITDIALOG: {
     ui = (Ui *)lp;
-    OL_SETUSER(hwnd, ui);
-#ifdef _WIN32
-    HDC dc = GetDC(hwnd);
-    ui->scale = GetDeviceCaps(dc, LOGPIXELSX) / 96.0;
-    ReleaseDC(hwnd, dc);
-    // Size the client area to 560 x 340 (scaled), centered on the parent.
-    RECT want = {0, 0, (LONG)std::lround(560 * ui->scale), (LONG)std::lround(340 * ui->scale)};
-    AdjustWindowRectEx(&want, (DWORD)GetWindowLongPtr(hwnd, GWL_STYLE), FALSE,
-                       (DWORD)GetWindowLongPtr(hwnd, GWL_EXSTYLE));
-    int w = want.right - want.left, h = want.bottom - want.top;
-    RECT pr;
-    HWND par = GetParent(hwnd);
-    if (par && GetWindowRect(par, &pr))
-      SetWindowPos(hwnd, NULL, (pr.left + pr.right - w) / 2, (pr.top + pr.bottom - h) / 2, w, h, SWP_NOZORDER);
-    else SetWindowPos(hwnd, NULL, 0, 0, w, h, SWP_NOZORDER | SWP_NOMOVE);
-#else
-    ui->scale = 1.0;
-#endif
+    setWindowData(hwnd, ui);
+    ui->scale = monitorScale(hwnd);
+    fitWindow(hwnd, 560, 340, ui->scale);
     SetWindowText(hwnd, "OLAAF");
     ui->fTitle = makeFont(16, true, ui->scale);
     ui->fTag = makeFont(10, false, ui->scale);
@@ -295,27 +266,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_ERASEBKGND: return 1;
-  case WM_PAINT: {
-    PAINTSTRUCT ps;
-    HDC dc = BeginPaint(hwnd, &ps);
-#ifdef _WIN32
-    // Draw off-screen first, so the animation does not flicker.
-    RECT cr;
-    GetClientRect(hwnd, &cr);
-    HDC mem = CreateCompatibleDC(dc);
-    HBITMAP bmp = CreateCompatibleBitmap(dc, cr.right, cr.bottom);
-    HGDIOBJ old = SelectObject(mem, bmp);
-    paint(hwnd, mem, ui);
-    BitBlt(dc, 0, 0, cr.right, cr.bottom, mem, 0, 0, SRCCOPY);
-    SelectObject(mem, old);
-    DeleteObject(bmp);
-    DeleteDC(mem);
-#else
-    paint(hwnd, dc, ui);
-#endif
-    EndPaint(hwnd, &ps);
-    return 0;
-  }
+  case WM_PAINT: paintWindow(hwnd, [&](HDC dc) { paint(hwnd, dc, ui); }); return 0;
   case WM_LBUTTONUP: {
     POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
     if (PtInRect(&ui->cancelRc, p)) ui->sh->cancel = true;
@@ -339,15 +290,6 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   return 0;
 }
-
-#ifdef _WIN32
-// An empty dialog template, built in memory (no .rc file needed).
-struct DlgTemplate {
-  DLGTEMPLATE t;
-  WORD menu, cls;
-  WCHAR title[8];
-};
-#endif
 
 } // namespace
 
@@ -395,17 +337,8 @@ bool runWithProgress(HWND parent, const std::function<bool(const Progress &)> &w
     Ui ui;
     ui.sh = &sh;
     ui.t0 = std::chrono::steady_clock::now();
-#ifdef _WIN32
-    DlgTemplate dt;
-    memset(&dt, 0, sizeof(dt));
-    dt.t.style = WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME | DS_SETFONT * 0;
-    dt.t.cx = 300;
-    dt.t.cy = 180;
-    wcscpy(dt.title, L"OLAAF");
-    DialogBoxIndirectParam((HINSTANCE)g_hInst, &dt.t, parent, (DLGPROC)dlgProc, (LPARAM)&ui);
-#else
-    DialogBoxParam(g_hInst, MAKEINTRESOURCE(IDD_OLAAF_PROGRESS), parent, dlgProc, (LPARAM)&ui);
-#endif
+    const WindowSpec spec = {IDD_OLAAF_PROGRESS, WindowFrame::Fixed, 300, 180};
+    runWindow(parent, spec, (DLGPROC)dlgProc, &ui);
   }
   th.join();
   if (cancelled) *cancelled = sh.cancel.load();

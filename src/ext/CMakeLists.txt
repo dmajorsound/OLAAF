@@ -1,6 +1,8 @@
 # olAAF REAPER extension: reaper_olaaf.dll / .dylib / .so
 
-set(EXT_SRC main.cpp progress.cpp dialog.cpp theme.cpp logo.cpp fonts.cpp round.cpp update.cpp errorlog.cpp)
+set(EXT_SRC main.cpp progress.cpp native_window.cpp theme.cpp logo.cpp fonts.cpp round.cpp update.cpp errorlog.cpp)
+file(GLOB WINDOW_SRC CONFIGURE_DEPENDS window/*.cpp) # the start window and the import window, one file per part
+list(APPEND EXT_SRC ${WINDOW_SRC})
 if(WIN32 OR APPLE)
   list(APPEND EXT_SRC fonts_data.cpp) # Mulish and Red Hat Mono, embedded
 endif()
