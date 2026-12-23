@@ -353,7 +353,7 @@ struct Hit {
   RECT r;
   int id;
   int idx;
-  const char *tip;
+  std::string tip;
 };
 
 // An event's area in device pixels and its clip id, for clicks on events.
@@ -393,7 +393,11 @@ struct State {
   std::vector<ClipHit> clipHits;
   std::vector<Row> rows;  // what the arrange window shows, top to bottom
   std::vector<int> order; // track indices in the order they are shown
-  const char *tip = nullptr;
+  // The hint in the footer; empty shows the general one.
+  // Why (2026-11-25, bug, commit 3a0b8d7; 2026-12-23, Bernd's request to clean up the code): hints are copies, never
+  // pointers into a text that the next repaint rebuilds. Such a pointer showed random characters in the footer, first
+  // in the import window and later in the start window.
+  std::string tip;
   int scrollRow = 0;
   double viewStart = 0, viewLen = 60;
   bool tcMinus = false;
@@ -456,20 +460,18 @@ struct State {
   bool reelAsk = false;                                       // after adding AAFs: same tracks or their own tracks?
   bool reelAskRelated = false; // ... they look like one film (numbered reels / same track layout)
   std::string reelAskWhy, reelAskNames;
-  int hoverRow = -1;                   // row under the mouse (its track icons show)
-  int playClip = 0;                    // the event being listened to (0 = none)
-  double playPos = -1;                 // seconds into it
-  bool playTL = false;                 // listening to the whole timeline
-  double playhead = -1;                // timeline seconds (AAF time); -1 = where the AAF starts
-  double playFrom = 0;                 // where timeline playback started (stop goes back there)
-  bool helpOpen = false;               // the help and shortcut window
-  std::string tipHold;                 // the hovered hint, copied (st->tip points here then)
-  std::vector<std::string> stereoTips; // the L+R button's hint per track
-  std::map<long long, int> laneShow;   // reel + track uid (laneKey) -> automation shown: 1 volume (V), 2 pan (P)
-  unsigned menuTick = 0;               // when a right-click menu last opened
-  double mouseLX = -1, mouseLY = -1;   // mouse, in layout units
-  std::string updTag, updUrl;          // a newer OLAAF on GitHub
-  bool blinkOn = true;                 // the update dot blinks
+  int hoverRow = -1;                 // row under the mouse (its track icons show)
+  int playClip = 0;                  // the event being listened to (0 = none)
+  double playPos = -1;               // seconds into it
+  bool playTL = false;               // listening to the whole timeline
+  double playhead = -1;              // timeline seconds (AAF time); -1 = where the AAF starts
+  double playFrom = 0;               // where timeline playback started (stop goes back there)
+  bool helpOpen = false;             // the help and shortcut window
+  std::map<long long, int> laneShow; // reel + track uid (laneKey) -> automation shown: 1 volume (V), 2 pan (P)
+  unsigned menuTick = 0;             // when a right-click menu last opened
+  double mouseLX = -1, mouseLY = -1; // mouse, in layout units
+  std::string updTag, updUrl;        // a newer OLAAF on GitHub
+  bool blinkOn = true;               // the update dot blinks
   int updPolls = 0;
   bool logOpen = false;      // the error log popover
   bool logBlinkOn = true;    // the error log dot blinks while there are entries nobody has looked at
@@ -519,9 +521,8 @@ struct State {
   std::string reelMsg;
   std::string tplLoaded; // the template the list below is from
   std::vector<olaaf::TemplateTrack> tplTracks;
-  bool themeMenu = false;            // the look menu in the footer
-  std::vector<std::string> nameTips; // per track: the full name (for the footer) when it is shortened
-  std::string headTip;               // everything about the AAF, for the footer
+  bool themeMenu = false; // the look menu in the footer
+  std::string headTip;    // everything about the AAF, for the footer
   double missingX = 0;
   std::set<int> solo;     // soloed tracks (uid): only these play; listening only, not the import
   bool gonioOpen = false; // the stereo meter is wanted (shows while a stereo event is selected)
@@ -807,28 +808,28 @@ RECT devRect(State *st, double l, double t, double r, double b) {
 }
 
 // Registers a clickable area (in layout pixels) with its id, index and hint.
-void addHit(State *st, double l, double t, double r, double b, int id, int idx, const char *tip) {
+void addHit(State *st, double l, double t, double r, double b, int id, int idx, std::string tip = {}) {
   Hit h;
   h.r = devRect(st, l, t, r, b);
   h.id = id;
   h.idx = idx;
-  h.tip = tip;
-  st->hits.push_back(h);
+  h.tip = std::move(tip);
+  st->hits.push_back(std::move(h));
 }
 
 // Draws a 16 x 16 checkbox and registers it, with a little extra room around it for the mouse.
-void checkbox(State *st, const Gfx &g, double x, double y, bool on, int id, int idx, const char *tip) {
+void checkbox(State *st, const Gfx &g, double x, double y, bool on, int id, int idx, std::string tip) {
   if (on) {
     g.rfill(x, y, x + 16, y + 16, 4, kBlue);
     g.check(x, y, kWhite);
   } else g.rbox(x, y, x + 16, y + 16, 4, theme().empty, kPanel);
-  addHit(st, x - 4, y - 4, x + 20, y + 20, id, idx, tip);
+  addHit(st, x - 4, y - 4, x + 20, y + 20, id, idx, std::move(tip));
 }
 
 // Draws a button and registers it when enabled. `primary` is the blue one; `active` shows a button that is switched
 // on. Labels that are one of Gfx::icon's symbols are drawn as that symbol.
 void button(State *st, const Gfx &g, double l, double t, double r, double b, const std::string &label, int id, int idx,
-            const char *tip, bool primary = false, bool enabled = true, bool active = false) {
+            std::string tip, bool primary = false, bool enabled = true, bool active = false) {
   double rad = std::min(8.0, (b - t) / 2);
   if (primary) {
     g.rfill(l, t, r, b, rad, enabled ? kBlue : kLine);
@@ -838,7 +839,7 @@ void button(State *st, const Gfx &g, double l, double t, double r, double b, con
     if (!g.icon(label, (l + r) / 2, (t + b) / 2, enabled ? kInk : kMute, kPanel))
       g.text(st->fBody, enabled ? kInk : kMute, label, l, t, r, b, DT_CENTER);
   }
-  if (enabled) addHit(st, l, t, r, b, id, idx, tip);
+  if (enabled) addHit(st, l, t, r, b, id, idx, std::move(tip));
 }
 
 // Returns the ruler's step in seconds for a zoom: the first round step that is at least 110 layout pixels wide.
@@ -1250,7 +1251,7 @@ void paintThemeMenu(State *st, const Gfx &g) {
   double l = 10, r = l + w, t = kTopH - 8, b = t + h;
   g.rfill(l - 1, t + 2, r + 3, b + 5, 10, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, r, b, 10, kLine, kPop);
-  addHit(st, l, t, r, b, H_THEME_BG, 0, nullptr);
+  addHit(st, l, t, r, b, H_THEME_BG, 0);
   g.text(st->fSmall, kMute, "Interface", l + 14, t + 8, r - 10, t + 30, DT_LEFT);
   for (int i = 0; i < 3; i++) {
     double y = t + 32 + i * rh;
@@ -1286,7 +1287,7 @@ double paintUpdateNote(State *st, const Gfx &g, double right, double t, double b
   std::string v = updateNote(st);
   v = v.substr(0, v.size() - 7); // "0.8.7"
   std::string note = updateNote(st);
-  static std::string tip;
+  std::string tip;
   if (dl == 1) {
     note = prog >= 0 ? strprintf("Downloading %s \xe2\x80\xa6 %d%%", v.c_str(), (int)(prog * 100 + 0.5))
                      : "Downloading " + v + " \xe2\x80\xa6";
@@ -1312,7 +1313,7 @@ double paintUpdateNote(State *st, const Gfx &g, double right, double t, double b
   else if (st->blinkOn) g.rfill(x, cy - 3.5, x + 7, cy + 3.5, 3.5, dot);
   else g.rbox(x, cy - 3.5, x + 7, cy + 3.5, 3.5, dot, kFace);
   g.text(st->fSmall, kRed, note, x + 13, t + 1, right + 8, b, DT_LEFT); // a little room: "…" and "%" measure short
-  addHit(st, x - 4, t + 4, right + 4, b - 4, H_UPDATE, 0, tip.c_str());
+  addHit(st, x - 4, t + 4, right + 4, b - 4, H_UPDATE, 0, std::move(tip));
   return x;
 }
 
@@ -1414,10 +1415,10 @@ double paintLogNote(State *st, const Gfx &g, double right, double mid) {
   else g.rbox(cx - dr, mid - dr, cx + dr, mid + dr, dr, dot, kPanel);
   g.text(st->fSmall, ink, label, cx + dr + 7, t, cx + dr + 7 + lw + 4, b, DT_LEFT);
   g.text(st->fTiny, kMute, count, right - 10 - cw - 1, t + 1, right - 6, b, DT_LEFT);
-  static std::string tip;
-  tip = n == 1 ? "OLAAF ran into a problem. Click to see it, save the log or send it to support."
-               : "OLAAF ran into " + count + " problems. Click to see them, save the log or send it to support.";
-  addHit(st, l, t, right, b, H_LOG, 0, tip.c_str());
+  std::string tip =
+      n == 1 ? "OLAAF ran into a problem. Click to see it, save the log or send it to support."
+             : "OLAAF ran into " + count + " problems. Click to see them, save the log or send it to support.";
+  addHit(st, l, t, right, b, H_LOG, 0, std::move(tip));
   st->logR = right;
   st->logB = b;
   return l;
@@ -1481,7 +1482,7 @@ void paintLogPopover(State *st, const Gfx &g, double maxR) {
   // The panel, with a soft shadow like the other popovers.
   g.rfill(l - 1, t + 2, r + 3, t + h + 6, 12, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, r, t + h, 12, kLine, kPop);
-  addHit(st, l, t, r, t + h, H_LOG_BG, 0, nullptr);
+  addHit(st, l, t, r, t + h, H_LOG_BG, 0);
   g.text(st->fBold, kInk, "Error log", l + 16, t + 12, r - 60, t + 32, DT_LEFT);
   g.text(st->fSmall, kMute, "Problems OLAAF ran into, newest first. Send them to support so they can be fixed.", l + 16,
          t + 32, r - 60, t + 50, DT_LEFT);
@@ -1510,10 +1511,9 @@ void paintLogPopover(State *st, const Gfx &g, double maxR) {
   y += 16;
   const char *sendL = "Send to support";
   double sw = g.width(st->fBold, sendL) + 36, aw = g.width(st->fBody, "Save as\xe2\x80\xa6") + 28;
-  static std::string sendTip;
-  sendTip = "Saves the log to " + logSendFolderName() +
-            " and opens an email to " OLAAF_SUPPORT_MAIL ". Attach the file before you send it.";
-  button(st, g, r - 16 - sw, y, r - 16, y + 30, sendL, H_LOG_SEND, 0, sendTip.c_str(), true);
+  std::string sendTip = "Saves the log to " + logSendFolderName() +
+                        " and opens an email to " OLAAF_SUPPORT_MAIL ". Attach the file before you send it.";
+  button(st, g, r - 16 - sw, y, r - 16, y + 30, sendL, H_LOG_SEND, 0, std::move(sendTip), true);
   button(st, g, r - 16 - sw - 8 - aw, y, r - 16 - sw - 8, y + 30, "Save as\xe2\x80\xa6", H_LOG_SAVE, 0,
          "Save the log as a text file.");
   double cw = g.width(st->fBody, "Clear log");
@@ -1675,18 +1675,16 @@ void paintTopBar(State *st, const Gfx &g) {
   if (st->editKind != 1) g.text(st->fMonoBig, kBlue, land, r - tw, mid - 7, r, mid + 18, DT_RIGHT);
   for (double dx = r - 3; dx > r - tw + 30; dx -= 6) g.fill(dx - 3, mid + 19, dx, mid + 20, theme().empty);
   st->tcRc = devRect(st, r - tw + 20, mid - 6, r, mid + 18);
-  static std::string tcTip;
-  tcTip = "Where the AAF lands in REAPER. In the AAF it starts at " + formatTC(s.firstClip(), s.fps) +
-          ". Click and type HH:MM:SS:FF or just the digits; Return applies, Esc cancels.";
-  addHit(st, r - tw, mid - 22, r, mid + 21, H_TC_VALUE, 0, tcTip.c_str());
+  std::string tcTip = "Where the AAF lands in REAPER. In the AAF it starts at " + formatTC(s.firstClip(), s.fps) +
+                      ". Click and type HH:MM:SS:FF or just the digits; Return applies, Esc cancels.";
+  addHit(st, r - tw, mid - 22, r, mid + 21, H_TC_VALUE, 0, std::move(tcTip));
   double infoR = r - tw - 16;
   if (std::fabs(tcOffset(st)) > 1e-9) { // moved (typed or edit cursor): one click back to the AAF's own timecode
-    static std::string rTip;
-    rTip = "Back to the AAF's own timecode: it starts at " + formatTC(s.firstClip(), s.fps) + ".";
+    std::string rTip = "Back to the AAF's own timecode: it starts at " + formatTC(s.firstClip(), s.fps) + ".";
     double rw = g.width(st->fBody, "Reset TC Offset") + 24; // not just "Reset": the event bar has one too
     double used = std::max(g.width(st->fMonoBig, land), g.width(st->fSmall, "Starts in REAPER at")) + 12;
     double bR = r - std::min(tw, used); // right next to the timecode
-    button(st, g, bR - rw, mid - 13, bR, mid + 13, "Reset TC Offset", H_TC_RESET, 0, rTip.c_str());
+    button(st, g, bR - rw, mid - 13, bR, mid + 13, "Reset TC Offset", H_TC_RESET, 0, std::move(rTip));
     infoR = std::min(infoR, bR - rw - 16);
   }
 
@@ -1799,8 +1797,6 @@ void paintTopBar(State *st, const Gfx &g) {
         }
       }
     }
-    static std::vector<std::string> tabTips;
-    tabTips.resize((size_t)nReels);
     double x = x0;
 
     // A < or > step: warn color when an AAF hidden on that side lands on top of another one.
@@ -1812,10 +1808,9 @@ void paintTopBar(State *st, const Gfx &g) {
       g.text(st->fBody, can ? (warn ? kWarn : kInk) : kLine, left ? "\xe2\x80\xb9" : "\xe2\x80\xba", x, mid - 23,
              x + arrW, mid - 1, DT_CENTER);
       if (can) {
-        static std::string stepTip[2];
-        stepTip[left ? 0 : 1] = (left ? "Previous AAF: " : "Next AAF: ") + labels[(size_t)to] + " (Shift + " +
-                                (left ? "\xe2\x86\x90" : "\xe2\x86\x92") + "). " + strprintf("%d AAFs in all.", nReels);
-        addHit(st, x, mid - 22, x + arrW, mid, H_REEL, shown[(size_t)to], stepTip[left ? 0 : 1].c_str());
+        std::string stepTip = (left ? "Previous AAF: " : "Next AAF: ") + labels[(size_t)to] + " (Shift + " +
+                              (left ? "\xe2\x86\x90" : "\xe2\x86\x92") + "). " + strprintf("%d AAFs in all.", nReels);
+        addHit(st, x, mid - 22, x + arrW, mid, H_REEL, shown[(size_t)to], std::move(stepTip));
       }
       x += arrW + gap;
     };
@@ -1832,10 +1827,10 @@ void paintTopBar(State *st, const Gfx &g) {
       std::string ovName;
       for (int q = 0; q < nReels; q++)
         if (shown[(size_t)q] == ov) ovName = labels[(size_t)q];
-      tabTips[(size_t)k] =
+      std::string tabTip =
           labels[(size_t)k] + (on ? "" : strprintf(": click to show it (key %d).", k + 1)) +
           (ov >= 0 ? " It lands on top of " + ovName + " in REAPER: change where it starts (top right)." : "");
-      addHit(st, x, mid - 22, x + w - (on ? xW : 0), mid, H_REEL, i, tabTips[(size_t)k].c_str());
+      addHit(st, x, mid - 22, x + w - (on ? xW : 0), mid, H_REEL, i, std::move(tabTip));
       if (on) { // close the tab: this AAF is not imported
         g.text(st->fBody, kMute, "\xc3\x97", x + w - xW - 6, mid - 22, x + w - 4, mid, DT_CENTER);
         addHit(st, x + w - xW - 6, mid - 22, x + w, mid, H_REEL_REMOVE, i,
@@ -1851,7 +1846,7 @@ void paintTopBar(State *st, const Gfx &g) {
     { // all AAFs together: how many REAPER tracks the import makes, and the same / own tracks switch.
       // When the header is full (a moved timecode adds its Reset button), the count goes first (the Import
       // button says it too), then the switch gets its short name; it never runs into what is right of it.
-      static std::string allTip;
+      std::string allTip;
       int all = totalTracks(st, &allTip);
       std::string al = strprintf("%d tracks in all", all);
       double aw = g.width(st->fSmall, al);
@@ -1860,7 +1855,7 @@ void paintTopBar(State *st, const Gfx &g) {
       double mw = g.width(st->fSmall, ml) + 16;
       if (x + aw + 4 + mw <= xEnd) {
         g.text(st->fSmall, kMute, al, x, mid - 22, x + aw + 2, mid, DT_LEFT);
-        addHit(st, x, mid - 22, x + aw + 2, mid, H_NONE, 0, allTip.c_str());
+        addHit(st, x, mid - 22, x + aw + 2, mid, H_NONE, 0, std::move(allTip));
         x += aw + 4;
       } else if (x + mw > xEnd) {
         ml = st->opt->reelsShareTracks ? "same" : "own";
@@ -1890,7 +1885,7 @@ void paintTopBar(State *st, const Gfx &g) {
     std::string nameShown = nl.empty() ? name : nl[0];
     const double nmW = g.width(nf, nameShown) + 4;
     g.text(nf, kInk, nameShown, x0, mid - 20, x0 + nmW, mid + 1, DT_LEFT);
-    addHit(st, x0, mid - 20, x0 + nmW, mid, H_NONE, 0, st->headTip.c_str());
+    addHit(st, x0, mid - 20, x0 + nmW, mid, H_NONE, 0, st->headTip);
     if (st->host && st->host->addReels) {
       double px = x0 + nmW + 4;
       g.rbox(px, mid - 19, px + 20, mid - 1, 9, kLine, kFace);
@@ -1904,22 +1899,22 @@ void paintTopBar(State *st, const Gfx &g) {
     std::string t;
     COLORREF c;
     int hit;
-    const char *tip;
-    int prio; // dropped first: highest
+    std::string tip; // empty: everything about the AAF
+    int prio;        // dropped first: highest
   };
-  static std::string fTip, sTip;
-  fTip = strprintf("The REAPER project runs at %s fps, the AAF at %s.", fpsShort(projFps).c_str(), fpsText(s).c_str());
-  sTip = strprintf("The REAPER project runs at %g kHz, the AAF at %g kHz.", projSr / 1000.0, s.sampleRate / 1000.0);
-  std::vector<Seg> segs = {
-      {s.product, kMute, H_NONE, nullptr, 3},
-      {fpsText(s), fpsBad ? kWarn : kMute, fpsBad ? H_FPS_SHOW : H_NONE, fpsBad ? fTip.c_str() : nullptr, 0},
-      {strprintf("%g kHz", s.sampleRate / 1000.0), srBad ? kWarn : kMute, srBad ? H_FPS_SHOW : H_NONE,
-       srBad ? sTip.c_str() : nullptr, 0},
-      {strprintf("%d bit", s.bits), kMute, H_NONE, nullptr, 2},
-      {media, ok == total ? theme().green : kRed, ok == total ? H_NONE : H_MISS_OPEN,
-       ok == total ? "Every audio file the AAF needs is there (embedded audio counts)."
-                   : "Show the missing files and locate them, one by one or by folder.",
-       0}};
+  const std::string fTip =
+      strprintf("The REAPER project runs at %s fps, the AAF at %s.", fpsShort(projFps).c_str(), fpsText(s).c_str());
+  const std::string sTip =
+      strprintf("The REAPER project runs at %g kHz, the AAF at %g kHz.", projSr / 1000.0, s.sampleRate / 1000.0);
+  std::vector<Seg> segs = {{s.product, kMute, H_NONE, "", 3},
+                           {fpsText(s), fpsBad ? kWarn : kMute, fpsBad ? H_FPS_SHOW : H_NONE, fpsBad ? fTip : "", 0},
+                           {strprintf("%g kHz", s.sampleRate / 1000.0), srBad ? kWarn : kMute,
+                            srBad ? H_FPS_SHOW : H_NONE, srBad ? sTip : "", 0},
+                           {strprintf("%d bit", s.bits), kMute, H_NONE, "", 2},
+                           {media, ok == total ? theme().green : kRed, ok == total ? H_NONE : H_MISS_OPEN,
+                            ok == total ? "Every audio file the AAF needs is there (embedded audio counts)."
+                                        : "Show the missing files and locate them, one by one or by folder.",
+                            0}};
   if (s.product.empty()) segs.erase(segs.begin());
   const std::string dot = "  \xc2\xb7  ";
   auto lineW = [&](HFONT f, int maxPrio) {
@@ -1957,7 +1952,7 @@ void paintTopBar(State *st, const Gfx &g) {
     first = false;
     double w = g.width(mf, sg.t);
     g.text(mf, sg.c, sg.t, x, y0, infoR, y1, DT_LEFT);
-    addHit(st, x, y0, std::min(infoR, x + w), y1, sg.hit, 0, sg.tip ? sg.tip : st->headTip.c_str());
+    addHit(st, x, y0, std::min(infoR, x + w), y1, sg.hit, 0, sg.tip.empty() ? st->headTip : sg.tip);
     if (sg.hit == H_MISS_OPEN) st->missingX = x - 16;
     x += w;
   }
@@ -2372,7 +2367,7 @@ void paintArrange(State *st, const Gfx &g) {
   }
   if (ne && leftEnd + g.width(st->fSmall, strprintf("%zu empty \xc3\x97", ne)) <=
                 rightEdge) { // tracks with nothing at all on them: one click deletes them (undoable)
-    static std::string eTip;
+    std::string eTip;
     if (leftEnd + ew > rightEdge) el = strprintf("%zu empty \xc3\x97", ne);
     double ex = leftEnd, ewd = g.width(st->fSmall, el);
     g.text(st->fSmall, kBlue, el, ex, ry, ex + ewd + 2, ry + kRuler, DT_LEFT);
@@ -2380,7 +2375,7 @@ void paintArrange(State *st, const Gfx &g) {
         strprintf("%zu track%s with nothing on %s: no events (not even removed ones), no automation. Click to delete "
                   "%s before the import (Cmd/Ctrl+Z brings %s back).",
                   ne, ne == 1 ? "" : "s", ne == 1 ? "it" : "them", ne == 1 ? "it" : "them", ne == 1 ? "it" : "them");
-    addHit(st, ex - 2, ry + 4, ex + ewd + 4, ry + kRuler - 4, H_REMOVE_EMPTY, 0, eTip.c_str());
+    addHit(st, ex - 2, ry + 4, ex + ewd + 4, ry + kRuler - 4, H_REMOVE_EMPTY, 0, std::move(eTip));
   }
 
   // Ruler
@@ -2611,8 +2606,6 @@ void paintArrange(State *st, const Gfx &g) {
       for (auto &c : tr.clips) sw = sw || c.swapLR;
       bool combined = tr.channels == 2 && !tr.mergedFrom.empty();
       int partner = combined ? -1 : st->imp->stereoPartner(row.track);
-      if (st->stereoTips.size() < s.tracks.size()) st->stereoTips.resize(s.tracks.size());
-      std::string &tip = st->stereoTips[(size_t)row.track];
       if (combined || partner >= 0) {
         const char *badge = sw ? "R+L" : "L+R";
         if (combined)
@@ -2621,20 +2614,20 @@ void paintArrange(State *st, const Gfx &g) {
         else g.rbox(nameR - 30, y + 11, nameR - 2, y + 25, 4, kLine, kPanel);
         g.text(st->fClip, combined ? (sw ? kWarn : kBlue) : kMute, badge, nameR - 30, y + 11, nameR - 2, y + 25,
                DT_CENTER);
-        tip =
+        std::string tip =
             combined
                 ? "One stereo track from " + tr.mergedFrom + ". Click to split it into the two mono tracks again." +
                       (sw ? " Left and right are exchanged." : "") + " Right-click the name to swap left and right."
                 : "Click to combine " + tr.name + " and " + s.tracks[(size_t)partner].name + " into one stereo track.";
-        addHit(st, nameR - 30, y + 9, nameR - 2, y + 27, H_TRACK_STEREO, row.track, tip.c_str());
+        addHit(st, nameR - 30, y + 9, nameR - 2, y + 27, H_TRACK_STEREO, row.track, std::move(tip));
         nameR -= 34;
       } else if (tr.channels >= 2) { // a stereo (or multichannel) file: information only
         const char *badge = tr.channels == 2 ? (sw ? "R/L" : "ST") : "MC";
         g.text(st->fClip, sw ? kWarn : kMute, badge, nameR - 30, y + 11, nameR - 2, y + 25, DT_CENTER);
-        tip = tr.channels == 2 ? std::string(sw ? "Stereo, left and right exchanged." : "Stereo.") +
-                                     " Right-click the name to swap left and right for the whole track."
-                               : strprintf("%d channels.", tr.channels);
-        addHit(st, nameR - 30, y + 9, nameR - 2, y + 27, H_NONE, 0, tip.c_str());
+        std::string tip = tr.channels == 2 ? std::string(sw ? "Stereo, left and right exchanged." : "Stereo.") +
+                                                 " Right-click the name to swap left and right for the whole track."
+                                           : strprintf("%d channels.", tr.channels);
+        addHit(st, nameR - 30, y + 9, nameR - 2, y + 27, H_NONE, 0, std::move(tip));
         nameR -= 34;
       }
     }
@@ -2666,15 +2659,13 @@ void paintArrange(State *st, const Gfx &g) {
     }
     if (!on && nl.size() == 1 && sub.empty())
       g.fill(nx, y + kRowH / 2, std::min(nameR, nx + g.width(st->fName, nl[0])), y + kRowH / 2 + 1, kMute);
-    if (st->nameTips.size() < s.tracks.size()) st->nameTips.resize(s.tracks.size());
-    std::string &nt = st->nameTips[(size_t)row.track];
-    nt =
+    std::string nt =
         (cutName || cutSub) ? tr.name + (sub.empty() ? "" : "  \xc2\xb7  " + sub) + "   \xe2\x80\x94  " : std::string();
     nt +=
         "Click selects, Shift or Cmd / Ctrl-click adds, double-click renames. Drag over names to select several, drag selected "
         "names to move them.";
     if (grabbed) g.fill(kL + kHdr - 3, y, kL + kHdr, y + kRowH - 1, kBlue); // picked up
-    addHit(st, hx + 44, y + 2, nameR, y + kRowH - 2, H_TRACK_NAME, row.track, nt.c_str());
+    addHit(st, hx + 44, y + 2, nameR, y + kRowH - 2, H_TRACK_NAME, row.track, std::move(nt));
     if (tr.created) { // a track added here can be deleted again; AAF tracks cannot
       button(st, g, kL + kHdr - 28, y + 8, kL + kHdr - 8, y + kRowH - 8, "\xc3\x97", H_TRACK_DELETE, row.track,
              "Delete this new track. Its events go back to the AAF tracks they came from.");
@@ -2986,9 +2977,8 @@ void paintEventBar(State *st, const Gfx &g) {
     g.text(st->fName, kInk, nl[0], x, t + 3, x + room, mid + 1, DT_LEFT);
     g.text(st->fName, kInk, nl[1], x, mid, x + room, b - 3, DT_LEFT);
   }
-  static std::string evTip;
-  evTip = nm + "   " + det;
-  addHit(st, x, t, x + room, b, H_NONE, 0, evTip.c_str());
+  std::string evTip = nm + "   " + det;
+  addHit(st, x, t, x + room, b, H_NONE, 0, std::move(evTip));
 }
 
 // ---------------------------------------------------------------- Options panel
@@ -2999,14 +2989,14 @@ const double kOpW = 380;
 // Draws one checkbox row of the Options panel and moves `y` down. A disabled row shows an empty box and does nothing
 // on a click.
 void optRow(State *st, const Gfx &g, double px, double &y, const std::string &label, bool on, bool enabled, int id,
-            const char *tip) {
+            std::string tip) {
   if (!enabled) g.rbox(px + 16, y + 6, px + 32, y + 22, 4, kLine, kPanel);
   else if (on) {
     g.rfill(px + 16, y + 6, px + 32, y + 22, 4, kBlue);
     g.check(px + 16, y + 6, kWhite);
   } else g.rbox(px + 16, y + 6, px + 32, y + 22, 4, theme().empty, kPanel);
   g.text(st->fBody, enabled ? kInk : kMute, label, px + 42, y, px + kOpW - 16, y + 28, DT_LEFT);
-  addHit(st, px + 10, y + 1, px + kOpW - 10, y + 27, enabled ? id : H_OPTS_BG, 0, tip);
+  addHit(st, px + 10, y + 1, px + kOpW - 10, y + 27, enabled ? id : H_OPTS_BG, 0, std::move(tip));
   y += 28;
 }
 
@@ -3028,7 +3018,7 @@ void paintOptions(State *st, const Gfx &g) {
   g.rfill(px - 1, py + 1, px + kOpW + 3, py + ph + 5, 12,
           mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
   g.rbox(px, py, px + kOpW, py + ph, 12, kLine, kPop);
-  addHit(st, px, py, px + kOpW, py + ph, H_OPTS_BG, 0, nullptr);
+  addHit(st, px, py, px + kOpW, py + ph, H_OPTS_BG, 0);
   double y = py + 4;
   optHead(st, g, px, y, "Import");
   optRow(st, g, px, y, "Fades and crossfades", opt.fades, true, H_FADES,
@@ -3085,8 +3075,7 @@ void paintOptions(State *st, const Gfx &g) {
     button(st, g, px + kOpW - 96, save + 1, px + kOpW - 16, save + 27, "Change\xe2\x80\xa6", H_VIDEO_CHOOSE, 0,
            "Choose another video file.");
   } else {
-    static std::string vTip;
-    vTip =
+    std::string vTip =
         videoOk
             ? "The AAF points to \"" + s.video[0].name +
                   "\", which isn't found. Choose the file: it goes on a VIDEO track at the top, where the AAF puts it."
@@ -3094,7 +3083,7 @@ void paintOptions(State *st, const Gfx &g) {
     g.text(st->fBody, kMute, videoOk ? "The AAF's video isn't found." : "This AAF has no video.", px + 16, y, px + 220,
            y + 28, DT_LEFT);
     button(st, g, px + kOpW - 150, y + 1, px + kOpW - 16, y + 27, "Search for video\xe2\x80\xa6", H_VIDEO_CHOOSE, 0,
-           vTip.c_str());
+           std::move(vTip));
     y += 28;
   }
 
@@ -3170,7 +3159,7 @@ void paintRules(State *st, const Gfx &g) {
   double l = std::min(st->optsBtn.r - 60, kR - w), t = kTopH - 6;
   g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 12, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, l + w, t + h, 12, kLine, kPop);
-  addHit(st, l, t, l + w, t + h, H_RULES_BG, 0, nullptr);
+  addHit(st, l, t, l + w, t + h, H_RULES_BG, 0);
   g.text(st->fBold, kInk, "Sorting tracks into folders", l + 16, t + 12, l + w - 60, t + 32, DT_LEFT);
   g.text(st->fSmall, kMute, "A track goes into the folder when its name holds one of the words.", l + 16, t + 32,
          l + w - 60, t + 50, DT_LEFT);
@@ -3198,11 +3187,9 @@ void paintRules(State *st, const Gfx &g) {
       for (size_t k = 0; k < wl.size(); k++)
         g.text(st->fSmall, r.words.empty() ? kMute : kInk, wl[k], wordsL + 8, y + 5 + k * 16, wordsR - 8,
                y + 21 + k * 16, DT_LEFT);
-    static std::string wTip[16];
-    if (i < 16)
-      wTip[i] = "Click and type the words for " + r.name +
-                ", separated by commas (Return keeps them, Tab: the next folder): " + words;
-    addHit(st, wordsL, y + 2, wordsR, y + rowH - 10, H_RULE_WORDS, (int)i, i < 16 ? wTip[i].c_str() : nullptr);
+    std::string wTip = "Click and type the words for " + r.name +
+                       ", separated by commas (Return keeps them, Tab: the next folder): " + words;
+    addHit(st, wordsL, y + 2, wordsR, y + rowH - 10, H_RULE_WORDS, (int)i, std::move(wTip));
     if (!st->tplTracks.empty()) {
       auto m = match.find(r.name);
       std::string to = m == match.end() ? "own folder" : "\xe2\x86\x92 " + st->tplTracks[(size_t)m->second].name;
@@ -3238,9 +3225,8 @@ void paintRules(State *st, const Gfx &g) {
   std::vector<std::string> sl = fitLines(g, st->fBody, shown, fr - l - 40, 1, &cut);
   g.text(st->fBody, tp.empty() ? kMute : (bad ? kRed : kInk), sl.empty() ? shown : sl[0], l + 26, y, fr - 8, y + 32,
          DT_LEFT);
-  static std::string tTip;
-  tTip = tp.empty() ? "No track template." : tp;
-  addHit(st, l + 16, y, fr, y + 32, H_RULES_BG, 0, tTip.c_str());
+  std::string tTip = tp.empty() ? "No track template." : tp;
+  addHit(st, l + 16, y, fr, y + 32, H_RULES_BG, 0, std::move(tTip));
   button(st, g, fr + 8, y + 2, fr + 110, y + 30, "Choose\xe2\x80\xa6", H_TPL_CHOOSE, 0,
          "Choose a .RTrackTemplate file. OLAAF remembers it for the next imports.");
   if (!tp.empty())
@@ -3276,7 +3262,7 @@ void paintMissing(State *st, const Gfx &g) {
   if (l + w > kR) l = kR - w;
   g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 12, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, l + w, t + h, 12, kLine, kPop);
-  addHit(st, l, t, l + w, t + h, H_MISS_BG, 0, nullptr);
+  addHit(st, l, t, l + w, t + h, H_MISS_BG, 0);
   g.text(st->fBold, kInk, strprintf("%zu media file%s missing", miss.size(), miss.size() == 1 ? "" : "s"), l + 16,
          t + 12, l + w - 16, t + 32, DT_LEFT);
   g.text(st->fSmall, kMute, "Locate one file and OLAAF also looks for the others in its folder.", l + 16, t + 32,
@@ -3334,7 +3320,7 @@ void paintHelp(State *st, const Gfx &g) {
   double l = (W - w) / 2, t = std::max(8.0, std::min(kTopH + 6, H - h - 8));
   g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 16, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, l + w, t + h, 16, kLine, kPop);
-  addHit(st, l, t, l + w, t + h, H_HELP_BG, 0, nullptr);
+  addHit(st, l, t, l + w, t + h, H_HELP_BG, 0);
   g.text(st->fHead, kInk, "Help and keyboard shortcuts", l + 24, t + 16, l + w - 200, t + 40, DT_LEFT);
   g.text(st->fSmall, kMute, "The same keys on Mac and Windows. Hover over anything in OLAAF for a short hint.", l + 24,
          t + 40, l + w - 60, t + 58, DT_LEFT);
@@ -3430,10 +3416,11 @@ void paintFooter(State *st, const Gfx &g) {
   double t = H - kFootH, b = H;
   g.fill(0, t, W, t + 1, kLine);
   drawDmajorLogo(g.dc, g.X(kR), g.Y((t + b) / 2), g.S(16), kMute, kMute, st->fSmall);
-  const char *hint =
-      st->tip ? st->tip
-              : "Hover over anything for a hint. Space plays from the playhead, Shift + Space the selected event, H "
-                "shows all shortcuts.";
+  std::string hint =
+      !st->tip.empty()
+          ? st->tip
+          : "Hover over anything for a hint. Space plays from the playhead, Shift + Space the selected event, H "
+            "shows all shortcuts.";
   double rr = paintUpdateNote(st, g, kR - 160, t, b); // a newer OLAAF, left of dmajorsound.com
   if (rr < kR - 160) rr -= 20;
   double hr = rr;
@@ -3450,11 +3437,11 @@ void paintFooter(State *st, const Gfx &g) {
             ? "Only this tab: back to its AAF as it is, without the changes and the last import's choices (Cmd/Ctrl+Z brings them back)."
             : "Back to the AAF as it is, without the changes and the last import's choices (Cmd/Ctrl+Z brings them back).");
     hr = lr - lw - 20;
-    if (!st->tip && st->choicesBack)
+    if (st->tip.empty() && st->choicesBack)
       hint =
           "Your choices from the last import of this AAF are back: names, folders, colors, removed and moved events.";
   }
-  bool taken = st->tip && strstr(st->tip, " is taken by ") && strstr(st->tip, "nothing mov");
+  bool taken = st->tip.find(" is taken by ") != std::string::npos && st->tip.find("nothing mov") != std::string::npos;
   if (!st->peaks.busy() && st->peaks.failed() > 0) { // some files found, but no waveform from them
     int nf = st->peaks.failed();
     std::string pl =
@@ -3478,7 +3465,7 @@ void paintFooter(State *st, const Gfx &g) {
     progress("Unpacking embedded audio", std::min(st->embedJob->done.load(), tot), tot);
   } else if (st->peaks.busy() && st->peaks.total() > 0)
     progress("Creating waveforms", std::min(st->peaks.done(), st->peaks.total()), st->peaks.total());
-  g.text(st->fSmall, taken ? kRed : (st->tip ? kInk : kMute), hint, kL, t + 1, hr, b, DT_LEFT);
+  g.text(st->fSmall, taken ? kRed : (st->tip.empty() ? kMute : kInk), hint, kL, t + 1, hr, b, DT_LEFT);
 }
 
 // ---------------------------------------------------------------- Embedded audio
@@ -3608,7 +3595,7 @@ void paintAsk(State *st, const Gfx &g, const char *title, const std::string &fin
   double l = cx - w / 2, t = cy - h / 2;
   g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 14, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, l + w, t + h, 14, kLine, kPop);
-  addHit(st, l, t, l + w, t + h, bgHit, 0, nullptr);
+  addHit(st, l, t, l + w, t + h, bgHit, 0);
   double y = t + pad;
   g.text(st->fHead, kInk, title, l + pad, y, l + w - pad, y + titleH, DT_LEFT);
   y += titleH + 10;
@@ -3711,7 +3698,7 @@ void paintFpsWarning(State *st, const Gfx &g) {
   double l = cx - w / 2, t = cy - h / 2;
   g.rfill(l - 1, t + 2, l + w + 3, t + h + 6, 14, mixColor(kFace, RGB(0, 0, 0), olaaf::darkTheme() ? 0.35 : 0.10));
   g.rbox(l, t, l + w, t + h, 14, kWarn, kPop);
-  addHit(st, l, t, l + w, t + h, H_OPTS_BG, 0, nullptr);
+  addHit(st, l, t, l + w, t + h, H_OPTS_BG, 0);
   double tx = l + 44, ty = t + 46; // the triangle
   g.poly({{tx, ty - 22}, {tx + 24, ty + 18}, {tx - 24, ty + 18}}, kWarn);
   g.fill(tx - 1.6, ty - 8, tx + 1.6, ty + 6, kPop);
@@ -3782,7 +3769,7 @@ void paintFolderPopover(State *st, const Gfx &g) {
   double px, py, ph;
   folderPopoverRect(st, &px, &py, &ph);
   g.rbox(px, py, px + pw, py + ph, 10, kLine, kPop);
-  addHit(st, px, py, px + pw, py + ph, H_FOLD_POP, 0, nullptr);
+  addHit(st, px, py, px + pw, py + ph, H_FOLD_POP, 0);
   g.text(st->fSec, kMute, "Folder \xc2\xb7 " + tr.name, px + 10, py + 4, px + pw - 10, py + 26, DT_LEFT);
   double y = py + 30;
   for (int i = 0; i < n; i++, y += rowH) {
@@ -3831,7 +3818,7 @@ void paintDestPopover(State *st, const Gfx &g) {
   if (py + ph > H - 20) py = st->dpY0 - ph;
   py = std::max(py, 60.0);
   g.rbox(px, py, px + kDpW, py + ph, 10, kLine, kPop);
-  addHit(st, px, py, px + kDpW, py + ph, H_DEST_POP, 0, nullptr);
+  addHit(st, px, py, px + kDpW, py + ph, H_DEST_POP, 0);
   g.text(st->fSec, kMute, "Put on \xc2\xb7 " + tr.name, px + 10, py + 4, px + kDpW - 10, py + 26, DT_LEFT);
   double y = py + 30;
   bool isNew = tr.target.empty();
@@ -3895,7 +3882,7 @@ void paintPalette(State *st, const Gfx &g) {
   double py = st->palY + 4;
   if (py + ph > H - 20) py = st->palY0 - 4 - ph;
   g.rbox(px, py, px + pw, py + ph, 10, kLine, kPop);
-  addHit(st, px, py, px + pw, py + ph, H_PAL_BG, 0, nullptr);
+  addHit(st, px, py, px + pw, py + ph, H_PAL_BG, 0);
   g.text(st->fSec, kMute, "Color \xc2\xb7 " + title, px + 10, py + 4, px + 170, py + 24, DT_LEFT);
   for (int i = 0; i < 10; i++) {
     double sx = px + 10 + (i % 5) * 32, sy = py + 28 + (i / 5) * 30;
@@ -4101,19 +4088,18 @@ void toggleStereo(State *st, int idx) {
   Session &s = st->imp->session();
   {
     if (idx < 0 || idx >= (int)s.tracks.size()) return;
-    static std::string why;
-    why.clear();
+    std::string why;
     if (st->playClip || st->playTL) stopPlay(st);
     bool combined = s.tracks[(size_t)idx].channels == 2 && !s.tracks[(size_t)idx].mergedFrom.empty();
     int r = combined ? st->imp->splitStereo(idx, &why) : st->imp->combineStereo(idx, &why);
     if (r < 0) {
       if (!st->undo.empty()) st->undo.pop_back(); // nothing changed
-      st->tip = why.c_str();
+      st->tip = why;
       return;
     }
     why = combined ? "Split into " + s.tracks[(size_t)r].name + " and " + s.tracks[(size_t)r + 1].name + "."
                    : "Combined into the stereo track " + s.tracks[(size_t)r].name + ".";
-    st->tip = why.c_str();
+    st->tip = why;
     st->sel.clear();
     st->selTracks.clear();
     st->edited = true;
@@ -4149,24 +4135,23 @@ bool selectedPair(State *st, int *left, int *right) {
 // REAPER.
 void combineSelected(State *st) {
   Session &s = st->imp->session();
-  static std::string why;
+  std::string why;
   int l = -1, r = -1;
   if (selectedPair(st, &l, &r)) {
     if (st->playClip || st->playTL) stopPlay(st);
     pushUndo(st);
-    why.clear();
     std::string ln = s.tracks[(size_t)l].name, rn = s.tracks[(size_t)r].name;
     int t = st->imp->combineTracks(l, r, &why);
     if (t < 0) {
       st->undo.pop_back(); // nothing changed
-      st->tip = why.c_str();
+      st->tip = why;
       return;
     }
     bool sides = why == "sides";
     why = "Combined into the stereo track " + s.tracks[(size_t)t].name + ": " + ln + " left, " + rn + " right." +
           (sides ? " Their events don't line up, so each keeps its own events, on its side." : "") +
           " C again splits it.";
-    st->tip = why.c_str();
+    st->tip = why;
     st->sel.clear();
     st->selTracks.clear();
     st->selTracks.insert(t);
@@ -4275,7 +4260,7 @@ const Clip *selectedClip(State *st) {
 
 // Shift + F: the selected event's file in the Finder / Explorer; Shift + C: its path to the clipboard.
 void revealSelected(State *st) {
-  static std::string tip;
+  std::string tip;
   const Clip *c = selectedClip(st);
   bool found = false;
   std::string path = c ? clipFilePath(st, *c, 0, &found) : std::string();
@@ -4294,12 +4279,12 @@ void revealSelected(State *st) {
     if (st->host && st->host->revealFile) st->host->revealFile(path);
     tip = "Shown: " + path;
   }
-  st->tip = tip.c_str();
+  st->tip = tip;
 }
 
 // Shift + C: copies the path of the selected event's file to the clipboard.
 void copySelectedPath(State *st) {
-  static std::string tip;
+  std::string tip;
   const Clip *c = selectedClip(st);
   bool found = false;
   std::string path = c ? clipFilePath(st, *c, 0, &found) : std::string();
@@ -4308,7 +4293,7 @@ void copySelectedPath(State *st) {
     if (st->host && st->host->copyText) st->host->copyText(st->hwnd, path);
     tip = (found ? "Path copied: " : "Path from the AAF copied (the file is missing): ") + path;
   }
-  st->tip = tip.c_str();
+  st->tip = tip;
 }
 
 // Right-click on an event: where its file is, show it in the Finder / Explorer, copy the path.
@@ -4359,7 +4344,6 @@ void clipMenu(State *st, POINT screen, int clipId) {
     InvalidateRect(st->hwnd, NULL, FALSE);
     return;
   }
-  static std::string tipBuf;
   if (cmd >= 100 && cmd < 400) {
     size_t k = (size_t)(cmd % 100);
     if (k >= media.size()) return;
@@ -4370,8 +4354,7 @@ void clipMenu(State *st, POINT screen, int clipId) {
     } else if (cmd < 300) {
       if (path.empty()) path = uriToPath(md.originalUri);
       if (st->host->copyText) st->host->copyText(st->hwnd, path);
-      tipBuf = "Path copied: " + path;
-      st->tip = tipBuf.c_str();
+      st->tip = "Path copied: " + path;
     } else locateOne(st, media[k]);
   }
   InvalidateRect(st->hwnd, NULL, FALSE);
@@ -4530,10 +4513,10 @@ int freeDelta(State *st, int delta, std::string *note) {
 // track new tracks are added (outside any folder, so they show up at the bottom).
 void moveSelectionBy(State *st, int delta) {
   if (!delta || st->sel.empty()) return;
-  static std::string moveNote;
+  std::string moveNote;
   buildRows(st);
   delta = freeDelta(st, delta, &moveNote); // never on top of another event: on to the next free track
-  st->tip = moveNote.empty() ? nullptr : moveNote.c_str();
+  st->tip = moveNote;
   if (!delta) return;
   Session &s = st->imp->session();
   buildRows(st);
@@ -4666,7 +4649,7 @@ void endEdit(State *st, bool apply) {
       double d = sec - st->imp->session().firstClip();
       st->tcAbs = std::fabs(d);
       st->tcMinus = d < 0;
-      st->tip = nullptr;
+      st->tip.clear();
     } else st->tip = "That is not a timecode. Use HH:MM:SS:FF or just the digits.";
   }
   if (apply && (kind == 2 || kind == 4) && !v.empty()) pushUndo(st);
@@ -5014,10 +4997,8 @@ void click(State *st, int x, int y, bool shift) {
           break;
         }
     }
-    static std::string tipBuf;
-    tipBuf = n ? strprintf("%d track%s matched by name.", n, n == 1 ? "" : "s")
-               : std::string("No track names match your project.");
-    st->tip = tipBuf.c_str();
+    st->tip = n ? strprintf("%d track%s matched by name.", n, n == 1 ? "" : "s")
+                : std::string("No track names match your project.");
     st->destTrack = -1;
     break;
   }
@@ -5178,14 +5159,14 @@ void click(State *st, int x, int y, bool shift) {
                                 added == 1 ? "its" : "their");
       askAboutReels(st);
     }
-    st->tip = st->reelMsg.empty() ? nullptr : st->reelMsg.c_str();
+    st->tip = st->reelMsg;
     break;
   }
   case H_REEL_REMOVE: { // close a tab: that AAF is not imported
     int i = h ? h->idx : 0;
     std::vector<int> sh = shownReels(st);
     if (i < 0 || i >= reelCount(st) || sh.size() < 2 || !st->host || !st->host->removeReel) break;
-    static std::string gone;
+    std::string gone;
     {
       Importer *ri;
       ImportOptions *ro;
@@ -5208,8 +5189,7 @@ void click(State *st, int x, int y, bool shift) {
       if (shownNow > i) shownNow--;
     }
     st->reel = shownNow;
-    gone += " is closed and won't be imported.";
-    st->tip = gone.c_str();
+    st->tip = gone + " is closed and won't be imported.";
     break;
   }
   case H_FRESH: { // back to the AAF as it is (undoable, unless the .L / .R setting changes with it)
@@ -5287,9 +5267,7 @@ void click(State *st, int x, int y, bool shift) {
     std::vector<olaaf::TemplateTrack> tt;
     std::string err;
     if (!olaaf::readTrackTemplate(p, &tt, &err)) {
-      static std::string errTip;
-      errTip = err;
-      st->tip = errTip.c_str();
+      st->tip = err;
       break;
     }
     st->opt->trackTemplate = p;
@@ -5372,9 +5350,7 @@ void click(State *st, int x, int y, bool shift) {
       if (!s.video.empty() && !s.video[0].manual) { // the AAF's own (missing) picture: keep its place
         s.video[0].foundPath = path;
         opt.video = true;
-        static std::string tipLinked;
-        tipLinked = "Video found: " + baseName(path) + ", placed where the AAF puts it.";
-        st->tip = tipLinked.c_str();
+        st->tip = "Video found: " + baseName(path) + ", placed where the AAF puts it.";
         break;
       }
       VideoClip v;
@@ -5385,10 +5361,10 @@ void click(State *st, int x, int y, bool shift) {
       double tc = 0;
       bool hasTc = videoStartTimecode(path, &tc) && (tc > 0 || s.firstClip() < 1.0);
       v.pos = hasTc ? tc : s.firstClip();
-      static std::string tipBuf;
-      tipBuf = hasTc ? "Video placed at its own timecode " + formatTC(tc, s.fps) + "."
-                     : "The video has no timecode: placed where the AAF starts, " + formatTC(v.pos, s.fps) + ".";
-      st->tip = tipBuf.c_str();
+      std::string tipBuf =
+          hasTc ? "Video placed at its own timecode " + formatTC(tc, s.fps) + "."
+                : "The video has no timecode: placed where the AAF starts, " + formatTC(v.pos, s.fps) + ".";
+      st->tip = tipBuf;
       v.manual = true;
       s.video.clear();
       s.video.push_back(v);
@@ -5422,7 +5398,7 @@ void click(State *st, int x, int y, bool shift) {
     break;
   }
   case H_REMOVE_EMPTY: { // checked again, track by track, right before deleting
-    static std::string done;
+    std::string done;
     std::vector<std::string> names;
     int n = st->imp->removeEmptyTracks(&names);
     if (n > 0) {
@@ -5436,7 +5412,7 @@ void click(State *st, int x, int y, bool shift) {
       done = strprintf("%d empty track%s deleted: %s. Cmd/Ctrl+Z brings %s back.", n, n == 1 ? "" : "s", list.c_str(),
                        n == 1 ? "it" : "them");
     } else done = "No empty tracks: nothing was deleted.";
-    st->tip = done.c_str();
+    st->tip = done;
     buildRows(st);
     break;
   }
@@ -5474,12 +5450,10 @@ void click(State *st, int x, int y, bool shift) {
       buildRows(st);
       int subs = 0;
       for (auto &f : ss.folders) subs += !f.parent.empty();
-      static std::string msg; // the tip points here
-      msg = !st->opt->subFolders ? "Sub groups off: sorted into DX, FX, MX and BG only (Cmd/Ctrl+Z undoes it)."
-            : subs ? strprintf("Sorted again: %d group%s got a folder of their own (Cmd/Ctrl+Z undoes it).", subs,
-                               subs == 1 ? "" : "s")
-                   : std::string("No numbered groups found (like FX A 1, FX A 2): the folders stay as they are.");
-      st->tip = msg.c_str();
+      st->tip = !st->opt->subFolders ? "Sub groups off: sorted into DX, FX, MX and BG only (Cmd/Ctrl+Z undoes it)."
+                : subs ? strprintf("Sorted again: %d group%s got a folder of their own (Cmd/Ctrl+Z undoes it).", subs,
+                                   subs == 1 ? "" : "s")
+                       : std::string("No numbered groups found (like FX A 1, FX A 2): the folders stay as they are.");
     } else
       st->tip = st->opt->subFolders ? "Sub groups on: Sort also makes folders for numbered groups like FX A 1, FX A 2."
                                     : "Sub groups off: Sort makes DX, FX, MX and BG only.";
@@ -5818,12 +5792,10 @@ bool handleKey(State *st, int vk) {
           m = allOn ? (m & ~bit) : (m | bit);
         }
       const char *what = vk == 'V' ? "Volume (blue)" : "Pan (purple)";
-      static std::string laneTip;
-      laneTip = strprintf("%s %s on %s.", what, allOn ? "hidden" : "shown",
+      st->tip = strprintf("%s %s on %s.", what, allOn ? "hidden" : "shown",
                           all               ? "every track"
                           : idx.size() == 1 ? "this track"
                                             : "the selected tracks");
-      st->tip = laneTip.c_str();
     }
     InvalidateRect(st->hwnd, NULL, FALSE);
     return true;
@@ -6222,7 +6194,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       st->dropRow = -1;
       st->pressedTrack = -1;
-      st->tip = nullptr;
+      st->tip.clear();
       InvalidateRect(hwnd, NULL, FALSE);
       return 0;
     }
@@ -6237,10 +6209,10 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (freeDelta(st, st->dragRows, nullptr)) pushUndo(st);
         moveSelectionBy(st, st->dragRows); // a taken spot: the next free track, the footer says so
       } else if (st->pressedClip) click(st, p.x, p.y, shiftDown());
-      bool keepTip = st->tip && strstr(st->tip, " is taken by ");
+      bool keepTip = st->tip.find(" is taken by ") != std::string::npos;
       st->dragRows = 0;
       st->dragBlocked = false;
-      if (!keepTip) st->tip = nullptr;
+      if (!keepTip) st->tip.clear();
       InvalidateRect(hwnd, NULL, FALSE);
       return 0;
     }
@@ -6306,10 +6278,8 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (ly > kLB - 4 && st->scrollRow + kRows < (int)st->rows.size()) st->scrollRow++;
         std::string key = dropKey(st, st->dropRow);
         Folder *f = key.empty() ? nullptr : st->imp->session().folder(key);
-        static std::string tipBuf;
-        tipBuf = f ? "Release to put the selected tracks into " + f->name + "."
-                   : std::string("Release to put the selected tracks here, outside any folder.");
-        st->tip = tipBuf.c_str();
+        st->tip = f ? "Release to put the selected tracks into " + f->name + "."
+                    : std::string("Release to put the selected tracks here, outside any folder.");
         InvalidateRect(hwnd, NULL, FALSE);
       }
       return 0;
@@ -6320,7 +6290,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (st->dragMoved) {
         int target = posAtY(st, my);
         st->dragRows = std::max(target, 0) - st->dragFromPos;
-        static std::string dragTip;
+        std::string dragTip;
         st->dragEff = freeDelta(st, st->dragRows, &dragTip);
         st->dragBlocked = st->dragRows != 0 && st->dragEff == 0;
         if (!dragTip.empty()) { // "went to" while still dragging: "goes to"
@@ -6328,28 +6298,21 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           if (w != std::string::npos) dragTip.replace(w, 9, " goes to ");
         }
         st->tip = !dragTip.empty()
-                      ? dragTip.c_str()
+                      ? dragTip
                       : "Release to move the selected events to this track. Below the last track a new one is added.";
         InvalidateRect(hwnd, NULL, FALSE);
       }
       return 0;
     }
     const Hit *h = hitAt(st, mx, my);
-    const char *tip = h ? h->tip : nullptr;
+    const std::string tip = h ? h->tip : std::string();
     double lx = (mx - st->ox) / st->scale;
     int hr = (lx >= kL && lx < kL + kHdr && !st->optsOpen) ? rowAtY(st, my) : -1;
     st->mouseLX = (mx - st->ox) / st->scale;
     st->mouseLY = (my - st->oy) / st->scale;
 
-    // The hint is copied: the text it points to is rebuilt with every paint (a pointer to it went stale
-    // and showed random characters in the footer).
-    // Why (2026-11-25, bug, commit 3a0b8d7): this was the fix for those random characters.
-    bool same = tip ? (st->tip == st->tipHold.c_str() && st->tipHold == tip) : st->tip == nullptr;
-    if (!same || hr != st->hoverRow) {
-      if (tip) {
-        st->tipHold = tip;
-        st->tip = st->tipHold.c_str();
-      } else st->tip = nullptr;
+    if (st->tip != tip || hr != st->hoverRow) {
+      st->tip = tip;
       st->hoverRow = hr;
       InvalidateRect(hwnd, NULL, FALSE);
     }
@@ -6494,7 +6457,7 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     State ss;
     ss.start = &sd;
     ss.hwnd = (HWND)1;
-    ss.tip = tip;
+    ss.tip = tip ? tip : "";
     if (getenv("OLAAF_STARTHOVER")) ss.startHover = 0;
     if (getenv("OLAAF_THEMEMENU")) ss.themeMenu = true;
     if (getenv("OLAAF_UPD")) ss.updTag = "v0.8.1";
@@ -6512,7 +6475,7 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
   st.host = &host;
   st.hwnd = (HWND)1;
   st.merge = opt.mergeStereo;
-  st.tip = tip;
+  st.tip = tip ? tip : "";
   st.peaks.runNow(imp.session());
   relayout(&st); // zoomed to the (test) window
   double a, b;
@@ -6588,12 +6551,12 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     if (imp.session().tracks.size() > 2) imp.session().tracks[2].name = "Atmo Wind";
   }
   if (getenv("OLAAF_RMEMPTY")) {
-    static std::string done;
+    std::string done;
     std::vector<std::string> names;
     int n = imp.removeEmptyTracks(&names);
     done = strprintf("%d empty track%s deleted: %s. Cmd/Ctrl+Z brings %s back.", n, n == 1 ? "" : "s",
                      names.empty() ? "" : names[0].c_str(), n == 1 ? "it" : "them");
-    st.tip = done.c_str();
+    st.tip = done;
   }
   if (getenv("OLAAF_PEAKBUSY")) st.peaks.fakeProgress(atoi(getenv("OLAAF_PEAKBUSY")), 76);
   if (getenv("OLAAF_CHOICES")) st.choicesBack = true;
@@ -6679,10 +6642,10 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
       st.dragMoved = true;
       st.dragFromPos = posOfTrack(&st, t);
       st.dragRows = atoi(dr);
-      static std::string why;
+      std::string why;
       st.dragEff = freeDelta(&st, st.dragRows, &why);
       st.dragBlocked = st.dragEff == 0;
-      st.tip = !why.empty() ? why.c_str() : "Release to move the selected events to this track.";
+      st.tip = !why.empty() ? why : "Release to move the selected events to this track.";
     }
   }
   if (getenv("OLAAF_GONIO")) // the MUSIC pair, 20 s in
@@ -6994,11 +6957,11 @@ void paintStart(State *st, HDC dc) {
     double nl = paintUpdateNote(st, g, hintR, bt, bb);
     if (nl < hintR) hintR = nl - 16;
   }
-  const char *hint = st->tip ? st->tip : "Return opens the file chooser, Esc closes this window.";
+  const std::string hint = !st->tip.empty() ? st->tip : "Return opens the file chooser, Esc closes this window.";
   std::vector<std::string> hl = fitLines(g, st->fSmall, hint, hintR - L, 2, &cut);
   double hy = (bt + bb) / 2 - hl.size() * 8.5;
   for (auto &ln : hl) {
-    g.text(st->fSmall, st->tip ? kInk : kMute, ln, L, hy, hintR, hy + 17, DT_LEFT);
+    g.text(st->fSmall, st->tip.empty() ? kMute : kInk, ln, L, hy, hintR, hy + 17, DT_LEFT);
     hy += 17;
   }
   if (st->themeMenu) paintThemeMenu(st, g); // over everything
@@ -7093,7 +7056,7 @@ INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   case WM_MOUSEMOVE: {
     const Hit *h = hitAt(st, (short)LOWORD(lp), (short)HIWORD(lp));
-    const char *tip = h ? h->tip : nullptr;
+    const std::string tip = h ? h->tip : std::string();
     int hov = h && h->id == H_START_RECENT ? h->idx : -1;
     if (tip != st->tip || hov != st->startHover) {
       st->tip = tip;
