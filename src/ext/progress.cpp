@@ -11,12 +11,12 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
-#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "progress.h"
 #include "errorlog.h"
@@ -83,34 +83,28 @@ struct Ui {
   HFONT fTitle = nullptr, fTag = nullptr, fLine = nullptr, fSmall = nullptr, fBtn = nullptr;
 };
 
+// The fun lines for one kind of step, chosen by how the step's text starts.
+struct FunLines {
+  const char *step;
+  std::vector<const char *> lines;
+};
+
 // Returns one of the fun lines for what the worker is doing right now, changing every 2.2 seconds.
 const char *funLine(const std::string &detail, double t) {
-  static const char *reading[] = {"Reading the AAF...", "Lining up the timecode...", "Finding every clip..."};
-  static const char *extract[] = {"Unpacking the embedded audio...", "Freeing the audio from the AAF..."};
-  static const char *convert[] = {"Converting MXF to Broadcast WAV...", "Repacking the audio, bit for bit..."};
-  static const char *copy[] = {"Copying the audio...", "Moving the files into place..."};
-  static const char *combine[] = {"Teaching the L to meet the R...", "Building stereo files..."};
-  static const char *finish[] = {"Counting fades...", "Building your Reaper session..."};
-  const char **set = reading;
-  int n = 3;
-  auto starts = [&](const char *p) { return detail.compare(0, strlen(p), p) == 0; };
-  if (starts("Extracting")) {
-    set = extract;
-    n = 2;
-  } else if (starts("Converting")) {
-    set = convert;
-    n = 2;
-  } else if (starts("Copying") || starts("Linking")) {
-    set = copy;
-    n = 2;
-  } else if (starts("Combining")) {
-    set = combine;
-    n = 2;
-  } else if (starts("Done") || starts("Building")) {
-    set = finish;
-    n = 2;
-  }
-  return set[(int)(t / 2.2) % n];
+  static const std::vector<const char *> copy = {"Copying the audio...", "Moving the files into place..."};
+  static const std::vector<const char *> finish = {"Counting fades...", "Building your Reaper session..."};
+  static const std::vector<FunLines> steps = {
+      {"Extracting", {"Unpacking the embedded audio...", "Freeing the audio from the AAF..."}},
+      {"Converting", {"Converting MXF to Broadcast WAV...", "Repacking the audio, bit for bit..."}},
+      {"Copying", copy},
+      {"Linking", copy},
+      {"Combining", {"Teaching the L to meet the R...", "Building stereo files..."}},
+      {"Done", finish},
+      {"Building", finish},
+      {"", {"Reading the AAF...", "Lining up the timecode...", "Finding every clip..."}}}; // anything else
+  const auto step = std::find_if(steps.begin(), steps.end(),
+                                 [&](const FunLines &s) { return detail.compare(0, strlen(s.step), s.step) == 0; });
+  return step->lines[(size_t)(t / 2.2) % step->lines.size()];
 }
 
 // Creates the UI font (Mulish, embedded) at a pixel size, scaled for the screen.
@@ -144,92 +138,119 @@ void text(HDC dc, HFONT f, COLORREF c, const std::string &s, int l, int t, int r
   SelectObject(dc, old);
 }
 
-// Draws the whole window: the header with name and signature, the panel with the bouncing meter bars, the fun line,
-// the progress bar with its percentage, the current step, the Cancel button and the footer.
-void paint(HWND hwnd, HDC dc, Ui *ui) {
-  double s = ui->scale;
-  auto S = [s](double v) { return (int)std::lround(v * s); };
-  RECT cr;
-  GetClientRect(hwnd, &cr);
+// Draws the progress window. Lengths are in layout pixels, scaled for the screen.
+class ProgressPainter {
+public:
+  ProgressPainter(HWND hwnd, HDC dc, Ui *ui) : dc_(dc), ui_(ui) {
+    RECT client;
+    GetClientRect(hwnd, &client);
+    width_ = client.right;
+    height_ = client.bottom;
+    left_ = S(16);
+    right_ = width_ - S(16);
+  }
 
+  void paint();
+
+private:
+  // The parts of the window from top to bottom.
+  void header();
+  void meterBars(double t);
+  void bar(double fraction);
+  void cancelButton();
+
+  int S(double v) const { return (int)std::lround(v * ui_->scale); }
+
+  HDC dc_;
+  Ui *ui_;
+  int width_, height_, left_, right_; // the window, and the edges of its content
+};
+
+void ProgressPainter::paint() {
   double fraction;
   std::string detail;
   {
-    std::lock_guard<std::mutex> lk(ui->sh->m);
-    fraction = ui->sh->fraction;
-    detail = ui->sh->detail;
+    std::lock_guard<std::mutex> lk(ui_->sh->m);
+    fraction = ui_->sh->fraction;
+    detail = ui_->sh->detail;
   }
-  double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - ui->t0).count();
+  const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - ui_->t0).count();
 
-  fill(dc, 0, 0, cr.right, cr.bottom, kFace);
+  fill(dc_, 0, 0, width_, height_, kFace);
+  header();
+  frame(dc_, left_, S(58), right_, S(250), kLine, kPanel);
+  meterBars(t);
 
-  // Header: logo and name.
-  fill(dc, S(16), S(18), S(42), S(44), kBlue);
-  fill(dc, S(22), S(24), S(31), S(27), kWhite);
-  fill(dc, S(26), S(29), S(37), S(32), kWhite);
-  fill(dc, S(22), S(34), S(29), S(37), kWhite);
-  text(dc, ui->fTitle, kInk, "OLAAF", S(52), S(16), S(400), S(34), DT_LEFT);
-  {
-    HGDIOBJ old = SelectObject(dc, ui->fTitle);
-    RECT m = {0, 0, 4000, 100};
-    olDrawText(dc, "OLAAF", &m, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
-    SelectObject(dc, old);
-    int tw = m.right - m.left;
-    if (tw < S(20) || tw > S(200)) tw = S(46);
-    text(dc, ui->fLine, kMute, "\xe2\x80\x93 AAF Import for Reaper", S(52) + tw + S(6), S(16), S(520), S(34), DT_LEFT);
-  }
-  text(dc, ui->fTag, kMute, "Do you wanna build a Reaper Session?", S(52), S(33), S(400), S(46), DT_LEFT);
-  drawDmajorLogo(dc, cr.right - S(16), S(31), S(26), kInk, kMute, ui->fTag);
-
-  // The panel.
-  int pl = S(16), pt = S(58), pr = cr.right - S(16), pb = S(250);
-  frame(dc, pl, pt, pr, pb, kLine, kPanel);
-
-  // Meter bars, the same motion as the loader of the other dmajorsound tools (1 s ease-in-out, staggered).
-  static const double delays[7] = {0, -0.85, -0.55, -0.3, -0.7, -0.15, -0.45};
-  int barW = S(8), gap = S(5), barH = S(54);
-  int total = 7 * barW + 6 * gap;
-  int bx = (cr.right - total) / 2, bottom = S(86) + barH;
-  for (int i = 0; i < 7; i++) {
-    double ph = std::fmod(t - delays[i], 1.0);
-    if (ph < 0) ph += 1.0;
-    double x = ph < 0.5 ? ph * 2 : (1 - ph) * 2;
-    double e = x * x * (3 - 2 * x);
-    int h = (int)std::lround(barH * (0.15 + 0.85 * e));
-    int l = bx + i * (barW + gap), r = l + barW, top = bottom - h;
-    int g = bottom - (int)std::lround(h * 0.62), a = bottom - (int)std::lround(h * 0.84);
-    fill(dc, l, g, r, bottom, kGreen);
-    fill(dc, l, a, r, g, kAmber);
-    fill(dc, l, top, r, a, kRed);
-  }
-
-  // The fun line, in capitals.
+  // The fun line in capitals, the progress, and what is really happening.
   std::string line = funLine(detail, t);
-  for (auto &c : line) c = (char)toupper((unsigned char)c);
-  text(dc, ui->fLine, kMute, line, pl + S(16), S(154), pr - S(16), S(172), DT_CENTER);
+  for (char &c : line) c = (char)toupper((unsigned char)c);
+  text(dc_, ui_->fLine, kMute, line, left_ + S(16), S(154), right_ - S(16), S(172), DT_CENTER);
+  bar(fraction);
+  text(dc_, ui_->fSmall, kMute, detail, left_ + S(16), S(204), right_ - S(16), S(222), DT_CENTER);
 
-  // The progress bar.
-  int gl = pl + S(24), gr = pr - S(24) - S(48), gt = S(184), gb = S(193);
-  frame(dc, gl, gt, gr, gb, kLine, kFace);
-  int fillR = gl + 1 + (int)std::lround((gr - gl - 2) * std::max(0.0, std::min(1.0, fraction)));
-  if (fillR > gl + 1) fill(dc, gl + 1, gt + 1, fillR, gb - 1, kBlue);
-  char pct[16];
-  snprintf(pct, sizeof(pct), "%d%%", (int)std::floor(fraction * 100.0 + 0.5));
-  text(dc, ui->fSmall, kInk, pct, gr + S(6), gt - S(4), pr - S(24), gb + S(4), DT_RIGHT);
+  cancelButton();
+  fill(dc_, left_, S(302), right_, S(303), kLine);
+  text(dc_, ui_->fTag, kMute, "V " OLAAF_VERSION_STRING " developed with AI assistance", left_, S(306), right_, S(324),
+       DT_LEFT);
+}
 
-  // What is really happening.
-  text(dc, ui->fSmall, kMute, detail, pl + S(16), S(204), pr - S(16), S(222), DT_CENTER);
+// The symbol, the name with what it does, the tag line and the dmajorsound logo.
+void ProgressPainter::header() {
+  fill(dc_, S(16), S(18), S(42), S(44), kBlue);
+  fill(dc_, S(22), S(24), S(31), S(27), kWhite);
+  fill(dc_, S(26), S(29), S(37), S(32), kWhite);
+  fill(dc_, S(22), S(34), S(29), S(37), kWhite);
+  text(dc_, ui_->fTitle, kInk, "OLAAF", S(52), S(16), S(400), S(34), DT_LEFT);
 
-  // Cancel.
-  ui->cancelRc = {pr - S(84), S(260), pr, S(290)};
-  bool cancelling = ui->sh->cancel.load();
-  frame(dc, ui->cancelRc.left, ui->cancelRc.top, ui->cancelRc.right, ui->cancelRc.bottom, kLine, kPanel);
-  text(dc, ui->fBtn, kInk, cancelling ? "Stopping..." : "Cancel", ui->cancelRc.left, ui->cancelRc.top,
-       ui->cancelRc.right, ui->cancelRc.bottom, DT_CENTER);
+  // Measure the name to put the rest behind it; a useless answer falls back to its usual width.
+  HGDIOBJ old = SelectObject(dc_, ui_->fTitle);
+  RECT m = {0, 0, 4000, 100};
+  olDrawText(dc_, "OLAAF", &m, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+  SelectObject(dc_, old);
+  int nameW = m.right - m.left;
+  if (nameW < S(20) || nameW > S(200)) nameW = S(46);
+  text(dc_, ui_->fLine, kMute, "\xe2\x80\x93 AAF Import for Reaper", S(52) + nameW + S(6), S(16), S(520), S(34),
+       DT_LEFT);
 
-  // Footer.
-  fill(dc, pl, S(302), pr, S(303), kLine);
-  text(dc, ui->fTag, kMute, "V " OLAAF_VERSION_STRING " developed with AI assistance", pl, S(306), pr, S(324), DT_LEFT);
+  text(dc_, ui_->fTag, kMute, "Do you wanna build a Reaper Session?", S(52), S(33), S(400), S(46), DT_LEFT);
+  drawDmajorLogo(dc_, right_, S(31), S(26), kInk, kMute, ui_->fTag);
+}
+
+// The bouncing meter bars, with the same motion as the loader of the other dmajorsound tools (1 s ease-in-out,
+// staggered).
+void ProgressPainter::meterBars(double t) {
+  static const double delays[7] = {0, -0.85, -0.55, -0.3, -0.7, -0.15, -0.45};
+  const int barW = S(8), gap = S(5), barH = S(54), bottom = S(86) + barH;
+  int l = (width_ - (7 * barW + 6 * gap)) / 2;
+  for (double delay : delays) {
+    const double phase = std::fmod(t - delay, 1.0);              // the delays are negative, so this is 0..1
+    const double x = phase < 0.5 ? phase * 2 : (1 - phase) * 2;  // up and down again
+    const double level = 0.15 + 0.85 * x * x * (3 - 2 * x);      // eased
+    const int h = (int)std::lround(barH * level), r = l + barW;
+    const int greenT = bottom - (int)std::lround(h * 0.62), amberT = bottom - (int)std::lround(h * 0.84);
+    fill(dc_, l, greenT, r, bottom, kGreen);
+    fill(dc_, l, amberT, r, greenT, kAmber);
+    fill(dc_, l, bottom - h, r, amberT, kRed);
+    l = r + gap;
+  }
+}
+
+// The progress bar with its percentage.
+void ProgressPainter::bar(double fraction) {
+  const int l = left_ + S(24), r = right_ - S(24) - S(48), t = S(184), b = S(193);
+  frame(dc_, l, t, r, b, kLine, kFace);
+  const int fillR = l + 1 + (int)std::lround((r - l - 2) * std::max(0.0, std::min(1.0, fraction)));
+  if (fillR > l + 1) fill(dc_, l + 1, t + 1, fillR, b - 1, kBlue);
+  const std::string percent = std::to_string((int)std::floor(fraction * 100.0 + 0.5)) + "%";
+  text(dc_, ui_->fSmall, kInk, percent, r + S(6), t - S(4), right_ - S(24), b + S(4), DT_RIGHT);
+}
+
+void ProgressPainter::cancelButton() {
+  const RECT rc = {right_ - S(84), S(260), right_, S(290)};
+  ui_->cancelRc = rc;
+  frame(dc_, rc.left, rc.top, rc.right, rc.bottom, kLine, kPanel);
+  text(dc_, ui_->fBtn, kInk, ui_->sh->cancel.load() ? "Stopping..." : "Cancel", rc.left, rc.top, rc.right, rc.bottom,
+       DT_CENTER);
 }
 
 // The window's message handler: sets up size and fonts, repaints 25 times a second until the work is done, and turns
@@ -266,7 +287,7 @@ INT_PTR CALLBACK dlgProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   }
   case WM_ERASEBKGND: return 1;
-  case WM_PAINT: paintWindow(hwnd, [&](HDC dc) { paint(hwnd, dc, ui); }); return 0;
+  case WM_PAINT: paintWindow(hwnd, [&](HDC dc) { ProgressPainter(hwnd, dc, ui).paint(); }); return 0;
   case WM_LBUTTONUP: {
     POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
     if (PtInRect(&ui->cancelRc, p)) ui->sh->cancel = true;

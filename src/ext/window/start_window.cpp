@@ -65,32 +65,120 @@ static void startPick(State *st) {
   EndDialog(st->hwnd, 1);
 }
 
-// The start window's procedure: setup, painting, hover, clicks, keys (Return picks, Esc closes) and timers.
+// Prepares the window when it opens: size, title, layout and the timers for the update note and the error log.
+static void startOpened(State *st, HWND hwnd) {
+  setWindowData(hwnd, st);
+  st->hwnd = hwnd;
+  st->base = st->scale = monitorScale(hwnd);
+  fitWindow(hwnd, kStartW, kStartH, st->base);
+  olSetText(hwnd, "OLAAF \xe2\x80\x93 AAF Import for Reaper");
+  g_startHwnd = hwnd;
+  relayout(st, kStartW, kStartH);
+  SetTimer(hwnd, kUpdTimer, 1000, NULL); // is there a newer OLAAF?
+  SetTimer(hwnd, kLogTimer, 700, NULL);  // new entries in the error log, and its blinking dot
+  SetFocus(hwnd);
+}
+
+// Cleans up when the window closes.
+static void startClosed(State *st, HWND hwnd) {
+  KillTimer(hwnd, kUpdTimer);
+  KillTimer(hwnd, kBlinkTimer);
+  KillTimer(hwnd, kLogTimer);
+  if (g_startHwnd == hwnd) g_startHwnd = nullptr;
+  freeFonts(st);
+}
+
+// Runs what belongs to one timer.
+static void startTimer(State *st, WPARAM timer) {
+  if (timer == kUpdTimer) updateCheckTick(st);
+  else if (timer == kDlTimer) updatePoll(st);
+  else if (timer == kBlinkTimer) updateBlinkTick(st);
+  else if (timer == kLogTimer) logTick(st);
+}
+
+// Shows the hint of what is under the mouse and highlights a recent file.
+static void startMouseMove(State *st, int x, int y) {
+  const Hit *h = hitAt(st, x, y);
+  const std::string tip = h ? h->tip : std::string();
+  const int hover = h && h->id == H_START_RECENT ? h->idx : -1;
+  if (tip == st->tip && hover == st->startHover) return;
+  st->tip = tip;
+  st->startHover = hover;
+  st->repaint();
+}
+
+// Opens the update note's menu, the only context menu here. `p` is in window coordinates.
+static void startContextMenu(State *st, POINT p) {
+  const Hit *h = hitAt(st, p.x, p.y);
+  if (!h || h->id != H_UPDATE) return;
+  ClientToScreen(st->hwnd, &p);
+  updateMenu(st, p);
+}
+
+// Handles a click. A click outside an open look menu or error log only closes it.
+static void startClick(State *st, int x, int y) {
+  const Hit *h = hitAt(st, x, y);
+  if (st->themeMenu && (!h || (h->id != H_THEME && h->id != H_THEME_BG && h->id != H_THEME_PICK))) {
+    st->themeMenu = false;
+    st->repaint();
+    return;
+  }
+  if (st->logOpen && (!h || h->id < H_LOG || h->id > H_LOG_CLOSE)) {
+    st->logOpen = false;
+    st->repaint();
+    return;
+  }
+  if (!h || logClick(st, h->id)) return;
+
+  switch (h->id) {
+  case H_THEME:
+    st->themeMenu = !st->themeMenu;
+    st->repaint();
+    break;
+  case H_THEME_PICK:
+    pickTheme(st, h->idx);
+    st->repaint();
+    break;
+  case H_START_PICK: startPick(st); break;
+  case H_UPDATE: updateClick(st); break;
+  case H_START_CANCEL: EndDialog(st->hwnd, 0); break;
+  case H_START_RECENT:
+    if (st->start && h->idx >= 0 && h->idx < (int)st->start->recent.size()) {
+      st->start->result = {st->start->recent[(size_t)h->idx]};
+      EndDialog(st->hwnd, 1);
+    }
+    break;
+  }
+}
+
+// Handles a key: Return picks a file, Esc closes the look menu or the error log first, then the window. Returns
+// whether the key was one of them.
+static bool startKey(State *st, WPARAM key) {
+  if (key == VK_RETURN) {
+    startPick(st);
+    return true;
+  }
+  if (key != VK_ESCAPE) return false;
+  if (st->themeMenu || st->logOpen) {
+    st->themeMenu = st->logOpen = false;
+    st->repaint();
+  } else {
+    EndDialog(st->hwnd, 0);
+  }
+  return true;
+}
+
+// The start window's procedure: hands each message to its function above.
 static INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   State *st = (State *)windowData(hwnd);
   if (!st && msg != WM_INITDIALOG) return 0;
   switch (msg) {
-  case WM_INITDIALOG: {
-    st = (State *)lp;
-    setWindowData(hwnd, st);
-    st->hwnd = hwnd;
-    st->base = st->scale = monitorScale(hwnd);
-    fitWindow(hwnd, kStartW, kStartH, st->base);
-    olSetText(hwnd, "OLAAF \xe2\x80\x93 AAF Import for Reaper");
-    g_startHwnd = hwnd;
-    relayout(st, kStartW, kStartH);
-    SetTimer(hwnd, kUpdTimer, 1000, NULL); // is there a newer OLAAF?
-    SetTimer(hwnd, kLogTimer, 700, NULL);  // new entries in the error log, and its blinking dot
-    SetFocus(hwnd);
-    return 0;
-  }
-  case WM_TIMER:
-    if (wp == kUpdTimer) updateCheckTick(st);
-    else if (wp == kDlTimer) updatePoll(st);
-    else if (wp == kBlinkTimer) updateBlinkTick(st);
-    else if (wp == kLogTimer) logTick(st);
-    return 0;
+  case WM_INITDIALOG: startOpened((State *)lp, hwnd); return 0;
+  case WM_DESTROY: startClosed(st, hwnd); return 0;
+  case WM_CLOSE: EndDialog(hwnd, 0); return 0;
+  case WM_TIMER: startTimer(st, wp); return 0;
   case WM_ERASEBKGND: return 1;
+  case WM_PAINT: paintWindow(hwnd, [st](HDC dc) { paintStart(st, dc); }); return 0;
   case WM_SIZE:
     relayout(st, kStartW, kStartH);
     st->repaint();
@@ -101,89 +189,26 @@ static INT_PTR CALLBACK startProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     mm->ptMinTrackSize.y = (LONG)(kStartH * st->base * 0.7);
     return 0;
   }
-  case WM_PAINT: paintWindow(hwnd, [st](HDC dc) { paintStart(st, dc); }); return 0;
-  case WM_MOUSEMOVE: {
-    const Hit *h = hitAt(st, (short)LOWORD(lp), (short)HIWORD(lp));
-    const std::string tip = h ? h->tip : std::string();
-    int hov = h && h->id == H_START_RECENT ? h->idx : -1;
-    if (tip != st->tip || hov != st->startHover) {
-      st->tip = tip;
-      st->startHover = hov;
-      st->repaint();
-    }
-    return 0;
-  }
-  case WM_RBUTTONUP: // the update note's menu
+  case WM_MOUSEMOVE: startMouseMove(st, (short)LOWORD(lp), (short)HIWORD(lp)); return 0;
+  case WM_LBUTTONUP: startClick(st, (short)LOWORD(lp), (short)HIWORD(lp)); return 0;
+  case WM_RBUTTONUP:
   case WM_CONTEXTMENU: {
-    if (GetTickCount() - st->menuTick < 600) return 0;
+    if (GetTickCount() - st->menuTick < 600) return 0; // the same click, sent as both messages
     POINT p = {(short)LOWORD(lp), (short)HIWORD(lp)};
     if (msg == WM_CONTEXTMENU) {
-      if (p.x == -1 && p.y == -1) return 0;
+      if (p.x == -1 && p.y == -1) return 0; // the menu key: no position
       ScreenToClient(hwnd, &p);
     }
-    const Hit *h = hitAt(st, p.x, p.y);
-    if (h && h->id == H_UPDATE) {
-      ClientToScreen(hwnd, &p);
-      updateMenu(st, p);
-    }
-    return 0;
-  }
-  case WM_LBUTTONUP: {
-    const Hit *h = hitAt(st, (short)LOWORD(lp), (short)HIWORD(lp));
-    if (st->themeMenu && (!h || (h->id != H_THEME && h->id != H_THEME_BG && h->id != H_THEME_PICK))) {
-      st->themeMenu = false; // a click elsewhere closes the look menu first
-      st->repaint();
-      return 0;
-    }
-    if (st->logOpen && (!h || h->id < H_LOG || h->id > H_LOG_CLOSE)) {
-      st->logOpen = false; // a click elsewhere closes the error log first
-      st->repaint();
-      return 0;
-    }
-    if (!h) return 0;
-    if (logClick(st, h->id)) return 0;
-    if (h->id == H_THEME || h->id == H_THEME_PICK) {
-      if (h->id == H_THEME) st->themeMenu = !st->themeMenu;
-      else pickTheme(st, h->idx);
-      st->repaint();
-      return 0;
-    }
-    if (h->id == H_START_PICK) startPick(st);
-    else if (h->id == H_UPDATE) updateClick(st);
-    else if (h->id == H_START_CANCEL) EndDialog(hwnd, 0);
-    else if (h->id == H_START_RECENT && st->start && h->idx >= 0 && h->idx < (int)st->start->recent.size()) {
-      st->start->result = {st->start->recent[(size_t)h->idx]};
-      EndDialog(hwnd, 1);
-    }
+    startContextMenu(st, p);
     return 0;
   }
 #ifdef _WIN32
   case WM_GETDLGCODE: SetWindowLongPtr(hwnd, DWLP_MSGRESULT, DLGC_WANTALLKEYS); return TRUE;
 #endif
-  case WM_KEYDOWN:
-    if (wp == VK_RETURN) {
-      startPick(st);
-      return 1;
-    }
-    if (wp == VK_ESCAPE) {
-      if (st->themeMenu || st->logOpen) { // Esc closes the look menu or the error log first
-        st->themeMenu = st->logOpen = false;
-        st->repaint();
-      } else EndDialog(hwnd, 0);
-      return 1;
-    }
-    return 0;
+  case WM_KEYDOWN: return startKey(st, wp);
   case WM_COMMAND:
     if (LOWORD(wp) == IDOK) startPick(st);
     else if (LOWORD(wp) == IDCANCEL) EndDialog(hwnd, 0);
-    return 0;
-  case WM_CLOSE: EndDialog(hwnd, 0); return 0;
-  case WM_DESTROY:
-    KillTimer(hwnd, kUpdTimer);
-    KillTimer(hwnd, kBlinkTimer);
-    KillTimer(hwnd, kLogTimer);
-    if (g_startHwnd == hwnd) g_startHwnd = nullptr;
-    freeFonts(st);
     return 0;
   }
   return 0;

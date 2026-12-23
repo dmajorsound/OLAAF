@@ -72,96 +72,110 @@ static std::string logSendFolderName() {
   return name.empty() ? dir : name;
 }
 
+// ---- The popover ----
+
+static const double kLogW = 560, kLogTimeW = 118; // the popover, and its column with the time
+static const double kLogLineH = 17, kLogRowGap = 10;
+
+// One entry as shown: up to two lines.
+struct LogRow {
+  std::string when;
+  std::vector<std::string> lines;
+  bool serious;
+};
+
+// Returns the newest entries first, as many as fit into six rows.
+static std::vector<LogRow> newestRows(State *st, const Gfx &g, const std::vector<LogEntry> &entries) {
+  std::vector<LogRow> rows;
+  for (size_t i = entries.size(); i-- > 0 && rows.size() < 6;) {
+    bool cut = false;
+    LogRow row;
+    row.when = entries[i].when.substr(0, 16); // without the seconds
+    row.serious = entries[i].serious;
+    row.lines = fitLines(g, st->fSmall, entries[i].what, kLogW - 32 - kLogTimeW, 2, &cut);
+    if (row.lines.empty()) row.lines.push_back("");
+    rows.push_back(std::move(row));
+  }
+  return rows;
+}
+
+// Returns the height of the list; `older` entries that are not shown get a line of their own.
+static double listHeight(const std::vector<LogRow> &rows, int older) {
+  double h = ((double)rows.size() - 1) * kLogRowGap + (older > 0 ? 24 : 0);
+  for (const LogRow &row : rows) h += (double)row.lines.size() * kLogLineH;
+  return h;
+}
+
+// Draws the entries between l and r and returns where the list ends.
+static double paintLogRows(State *st, const Gfx &g, const std::vector<LogRow> &rows, int older, double l, double r,
+                           double y) {
+  const double textL = l + kLogTimeW;
+  for (const LogRow &row : rows) {
+    g.text(st->fMonoSmall, kMute, row.when, l, y, textL - 8, y + kLogLineH, DT_LEFT);
+    for (const std::string &line : row.lines) {
+      g.text(st->fSmall, row.serious ? kInk : kMute, line, textL, y, r, y + kLogLineH, DT_LEFT); // minor: quieter
+      y += kLogLineH;
+    }
+    y += kLogRowGap;
+  }
+  y -= kLogRowGap;
+  if (older <= 0) return y;
+  g.text(st->fSmall, kMute, strprintf("%d earlier entr%s in the saved file.", older, older == 1 ? "y is" : "ies are"),
+         textL, y + 6, r, y + 24, DT_LEFT);
+  return y + 24;
+}
+
+// Draws the actions: Clear log on the left, Save as and Send to support on the right.
+static void paintLogActions(State *st, const Gfx &g, double l, double r, double y) {
+  const char *send = "Send to support", *save = "Save as\xe2\x80\xa6", *clear = "Clear log";
+  const double sendL = r - g.width(st->fBold, send) - 36, saveR = sendL - 8;
+  button(st, g, sendL, y, r, y + 30, send, H_LOG_SEND, 0,
+         "Saves the log to " + logSendFolderName() +
+             " and opens an email to " OLAAF_SUPPORT_MAIL ". Attach the file before you send it.",
+         true);
+  button(st, g, saveR - g.width(st->fBody, save) - 28, y, saveR, y + 30, save, H_LOG_SAVE, 0,
+         "Save the log as a text file.");
+  const double clearR = l + g.width(st->fBody, clear) + 4;
+  g.text(st->fBody, kBlue, clear, l, y, clearR, y + 30, DT_LEFT);
+  addHit(st, l - 4, y, clearR, y + 30, H_LOG_CLEAR, 0, "Empty the log. The note on top goes away.");
+}
+
 // Draws the error log popover under the note: the newest entries, Clear log, Save as and Send to support. `maxR` is
 // the window's right edge in layout units, so the popover stays inside it.
 void paintLogPopover(State *st, const Gfx &g, double maxR) {
-  std::vector<LogEntry> entries = errorLogEntries();
+  const std::vector<LogEntry> entries = errorLogEntries();
   if (entries.empty()) {
     st->logOpen = false;
     return;
   }
-
-  // The newest entries first, up to two lines each, as many as fit into six rows.
-  const double w = 560, timeW = 118;
-  double r = std::min(st->logR, maxR), l = r - w, t = st->logB + 6;
-  if (l < 8) {
-    l = 8;
-    r = l + w;
-  }
-  const double textL = l + 16 + timeW, textR = r - 16;
-  struct Row {
-    std::string when;
-    std::vector<std::string> lines;
-    bool serious;
-  };
-  std::vector<Row> rows;
-  int lineCount = 0;
-  for (size_t i = entries.size(); i-- > 0 && rows.size() < 6;) {
-    bool cut = false;
-    Row row;
-    row.when = entries[i].when.substr(0, 16); // without the seconds
-    row.serious = entries[i].serious;
-    row.lines = fitLines(g, st->fSmall, entries[i].what, textR - textL, 2, &cut);
-    if (row.lines.empty()) row.lines.push_back("");
-    lineCount += (int)row.lines.size();
-    rows.push_back(row);
-  }
-  int older = (int)entries.size() - (int)rows.size();
-  const double lineH = 17, rowGap = 10;
-  double listH = lineCount * lineH + (rows.size() - 1) * rowGap + (older > 0 ? 24 : 0);
+  const std::vector<LogRow> rows = newestRows(st, g, entries);
+  const int older = (int)(entries.size() - rows.size());
 
   // What the last action did, or what Send to support will do: below the buttons, up to two lines.
-  std::string note = !st->logNote.empty()
-                         ? st->logNote
-                         : "Send to support saves the log to " + logSendFolderName() + " and opens an email to " +
-                               OLAAF_SUPPORT_MAIL + ". Please attach the file.";
-  bool noteCut = false;
-  std::vector<std::string> noteLines = fitLines(g, st->fSmall, note, w - 32, 2, &noteCut);
-  double h = 64 + listH + 18 + 1 + 16 + 30 + 10 + noteLines.size() * lineH + 14;
+  const std::string note = !st->logNote.empty()
+                               ? st->logNote
+                               : "Send to support saves the log to " + logSendFolderName() +
+                                     " and opens an email to " OLAAF_SUPPORT_MAIL ". Please attach the file.";
+  bool cut = false;
+  const std::vector<std::string> noteLines = fitLines(g, st->fSmall, note, kLogW - 32, 2, &cut);
 
+  // The popover hangs under the note, inside the window.
+  const double l = std::max(8.0, std::min(st->logR, maxR) - kLogW), r = l + kLogW, t = st->logB + 6;
+  const double h = 64 + listHeight(rows, older) + 18 + 1 + 16 + 30 + 10 + (double)noteLines.size() * kLogLineH + 14;
   popover(st, g, l, t, r, t + h, 12, H_LOG_BG);
   g.text(st->fBold, kInk, "Error log", l + 16, t + 12, r - 60, t + 32, DT_LEFT);
   g.text(st->fSmall, kMute, "Problems OLAAF ran into, newest first. Send them to support so they can be fixed.", l + 16,
          t + 32, r - 60, t + 50, DT_LEFT);
   button(st, g, r - 44, t + 12, r - 16, t + 40, "\xc3\x97", H_LOG_CLOSE, 0, "Close (Esc).");
 
-  // The entries.
-  double y = t + 64;
-  for (size_t k = 0; k < rows.size(); k++) {
-    g.text(st->fMonoSmall, kMute, rows[k].when, l + 16, y, textL - 8, y + lineH, DT_LEFT);
-    for (auto &ln : rows[k].lines) {
-      g.text(st->fSmall, rows[k].serious ? kInk : kMute, ln, textL, y, textR, y + lineH, DT_LEFT); // minor: quieter
-      y += lineH;
-    }
-    y += rowGap;
-  }
-  y -= rowGap;
-  if (older > 0) {
-    g.text(st->fSmall, kMute, strprintf("%d earlier entr%s in the saved file.", older, older == 1 ? "y is" : "ies are"),
-           textL, y + 6, textR, y + 24, DT_LEFT);
-    y += 24;
-  }
-
-  // The actions: Clear log on the left, Save as and Send to support on the right.
-  y += 18;
+  double y = paintLogRows(st, g, rows, older, l + 16, r - 16, t + 64) + 18;
   g.fill(l + 16, y, r - 16, y + 1, kLine);
   y += 16;
-  const char *sendL = "Send to support";
-  double sw = g.width(st->fBold, sendL) + 36, aw = g.width(st->fBody, "Save as\xe2\x80\xa6") + 28;
-  std::string sendTip = "Saves the log to " + logSendFolderName() +
-                        " and opens an email to " OLAAF_SUPPORT_MAIL ". Attach the file before you send it.";
-  button(st, g, r - 16 - sw, y, r - 16, y + 30, sendL, H_LOG_SEND, 0, std::move(sendTip), true);
-  button(st, g, r - 16 - sw - 8 - aw, y, r - 16 - sw - 8, y + 30, "Save as\xe2\x80\xa6", H_LOG_SAVE, 0,
-         "Save the log as a text file.");
-  double cw = g.width(st->fBody, "Clear log");
-  g.text(st->fBody, kBlue, "Clear log", l + 16, y, l + 16 + cw + 4, y + 30, DT_LEFT);
-  addHit(st, l + 12, y, l + 20 + cw, y + 30, H_LOG_CLEAR, 0, "Empty the log. The note on top goes away.");
-  y += 30 + 10;
-
-  // The note below the buttons (worked out above, for the height).
-  for (auto &ln : noteLines) {
-    g.text(st->fSmall, st->logNote.empty() ? kMute : kInk, ln, l + 16, y, r - 16, y + lineH, DT_LEFT);
-    y += lineH;
+  paintLogActions(st, g, l + 16, r - 16, y);
+  y += 40;
+  for (const std::string &line : noteLines) {
+    g.text(st->fSmall, st->logNote.empty() ? kMute : kInk, line, l + 16, y, r - 16, y + kLogLineH, DT_LEFT);
+    y += kLogLineH;
   }
 }
 
