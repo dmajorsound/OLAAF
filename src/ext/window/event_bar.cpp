@@ -66,8 +66,7 @@ void selectionButtons(State *st, const Gfx &g, const std::vector<const Clip *> &
   row.skip(148);
 
   if (st->edited) row.add(70, 8, "Reset", H_EV_RESET, "Undo every remove, mute and move made here.");
-  row.add(32, 4, "\xe2\x96\xbc", H_EV_DOWN,
-          "One track down (arrow down). Below the last track a new track is added.");
+  row.add(32, 4, "\xe2\x96\xbc", H_EV_DOWN, "One track down (arrow down). Below the last track a new track is added.");
   row.add(32, 8, "\xe2\x96\xb2", H_EV_UP, "One track up (arrow up).");
   if (anyIn)
     row.addText("Remove", H_EV_REMOVE,
@@ -104,11 +103,10 @@ void selectionButtons(State *st, const Gfx &g, const std::vector<const Clip *> &
 std::string eventDetails(const State *st, const Clip &c, int track) {
   const Session &s = st->imp->session();
   const double pos = c.pos + tcOffset(st);
-  std::string details =
-      strprintf("%s \xc2\xb7 %s \xc2\xb7 %s \xc2\xb7 %s%s%s", track >= 0 ? s.tracks[(size_t)track].name.c_str() : "-",
-                formatTC(pos, s.fps).c_str(), formatTC(c.len, s.fps).c_str(), dbText(c.gain).c_str(),
-                c.gainEnv.empty() ? "" : " + curve",
-                c.excluded ? " \xc2\xb7 removed" : (c.mute ? " \xc2\xb7 muted" : ""));
+  std::string details = strprintf(
+      "%s \xc2\xb7 %s \xc2\xb7 %s \xc2\xb7 %s%s%s", track >= 0 ? s.tracks[(size_t)track].name.c_str() : "-",
+      formatTC(pos, s.fps).c_str(), formatTC(c.len, s.fps).c_str(), dbText(c.gain).c_str(),
+      c.gainEnv.empty() ? "" : " + curve", c.excluded ? " \xc2\xb7 removed" : (c.mute ? " \xc2\xb7 muted" : ""));
   if (st->showSamples && s.sampleRate > 0)
     details += strprintf(" \xc2\xb7 %lld / %lld smp", (long long)std::llround(pos * s.sampleRate),
                          (long long)std::llround(c.len * s.sampleRate));

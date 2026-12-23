@@ -187,8 +187,7 @@ void ReelCombiner::joinAutomation(Track &t, std::vector<ReelPart> &parts) {
   }
   if (!volume && !pan) return;
 
-  std::stable_sort(parts.begin(), parts.end(),
-                   [](const ReelPart &a, const ReelPart &b) { return a.start < b.start; });
+  std::stable_sort(parts.begin(), parts.end(), [](const ReelPart &a, const ReelPart &b) { return a.start < b.start; });
   const bool overlap = std::adjacent_find(parts.begin(), parts.end(), [](const ReelPart &a, const ReelPart &b) {
                          return reelsOverlap(a.start, a.end, b.start, b.end);
                        }) != parts.end();

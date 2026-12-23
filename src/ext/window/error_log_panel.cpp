@@ -152,10 +152,10 @@ void paintLogPopover(State *st, const Gfx &g, double maxR) {
   const int older = (int)(entries.size() - rows.size());
 
   // What the last action did, or what Send to support will do: below the buttons, up to two lines.
-  const std::string note = !st->logNote.empty()
-                               ? st->logNote
-                               : "Send to support saves the log to " + logSendFolderName() +
-                                     " and opens an email to " OLAAF_SUPPORT_MAIL ". Please attach the file.";
+  const std::string note = !st->logNote.empty() ? st->logNote
+                                                : "Send to support saves the log to " + logSendFolderName() +
+                                                      " and opens an email to " OLAAF_SUPPORT_MAIL
+                                                      ". Please attach the file.";
   bool cut = false;
   const std::vector<std::string> noteLines = fitLines(g, st->fSmall, note, kLogW - 32, 2, &cut);
 

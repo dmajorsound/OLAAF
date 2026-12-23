@@ -57,8 +57,7 @@ static void scanBlocks(PcmFile &file, const std::atomic<bool> &stop, PeakOvervie
       for (int64_t at = 0; at < got && b < peaks.blocks; at += kBlock, b++)
         for (int c = 0; c < channels; c++) {
           const unsigned char *sample = buf.data() + at * frameBytes + c * format.kBytes;
-          const float level =
-              highestLevel<decltype(format)>(sample, std::min<int64_t>(got - at, kBlock), frameBytes);
+          const float level = highestLevel<decltype(format)>(sample, std::min<int64_t>(got - at, kBlock), frameBytes);
           peaks.fine[b * channels + c] = (unsigned char)std::lround(std::min(1.0f, level) * 255);
         }
     });

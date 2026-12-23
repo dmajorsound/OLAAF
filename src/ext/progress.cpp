@@ -223,9 +223,9 @@ void ProgressPainter::meterBars(double t) {
   const int barW = S(8), gap = S(5), barH = S(54), bottom = S(86) + barH;
   int l = (width_ - (7 * barW + 6 * gap)) / 2;
   for (double delay : delays) {
-    const double phase = std::fmod(t - delay, 1.0);              // the delays are negative, so this is 0..1
-    const double x = phase < 0.5 ? phase * 2 : (1 - phase) * 2;  // up and down again
-    const double level = 0.15 + 0.85 * x * x * (3 - 2 * x);      // eased
+    const double phase = std::fmod(t - delay, 1.0);             // the delays are negative, so this is 0..1
+    const double x = phase < 0.5 ? phase * 2 : (1 - phase) * 2; // up and down again
+    const double level = 0.15 + 0.85 * x * x * (3 - 2 * x);     // eased
     const int h = (int)std::lround(barH * level), r = l + barW;
     const int greenT = bottom - (int)std::lround(h * 0.62), amberT = bottom - (int)std::lround(h * 0.84);
     fill(dc_, l, greenT, r, bottom, kGreen);
