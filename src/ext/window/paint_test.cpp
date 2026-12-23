@@ -17,7 +17,6 @@
 #include <vector>
 
 #include "../../core/choices.h"
-#include "../../core/reels.h"
 #include "../../core/util.h"
 #include "../dialog.h"
 #include "../theme.h"
@@ -25,6 +24,7 @@
 #include "hit_test.h"
 #include "import_window.h"
 #include "moves.h"
+#include "questions.h"
 #include "rows.h"
 #include "session_info.h"
 #include "start_view.h"
@@ -35,259 +35,270 @@
 
 namespace olaaf {
 
-// Test builds only (tests/render_dialog.cpp): renders the dialog into any HDC, for checking the layout without
-// REAPER. palTrack >= 0 opens the color popover of that track, and palTrack <= -2 the folder popover of track (-2 -
-// palTrack). Environment variables pick other states to render, such as the start window.
-void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, const char *tip) {
-  static DialogHost host;
-  static Importer *firstImp;
-  static ImportOptions *firstOpt;
-  firstImp = &imp;
-  firstOpt = &opt;
-  if (getenv("OLAAF_START")) { // the start window
-    static StartData sd;
-    sd.recent.clear();
-    if (atoi(getenv("OLAAF_START")) == 2)
-      sd.recent = {imp.session().aafPath, "/data/projectx/aaf/show_reel2.aaf", "/data/projectx/aaf/show_edit_v1.aaf"};
-    State ss;
-    ss.start = &sd;
-    ss.hwnd = (HWND)1;
-    ss.tip = tip ? tip : "";
-    if (getenv("OLAAF_STARTHOVER")) ss.startHover = 0;
-    if (getenv("OLAAF_THEMEMENU")) ss.themeMenu = true;
-    if (getenv("OLAAF_UPD")) ss.updTag = "v0.8.1";
-    if (getenv("OLAAF_LOGOPEN")) ss.logOpen = true;
-    if (getenv("OLAAF_LOGBLINK")) ss.logBlinkOn = false;
-    if (getenv("OLAAF_LOGNOTE")) ss.logNote = getenv("OLAAF_LOGNOTE");
-    relayout(&ss, kStartW, kStartH);
-    paintStart(&ss, dc);
-    freeFonts(&ss);
-    return;
+// Everything a test picture can show is switched on with an environment variable.
+
+// Returns the value of a test variable, or nullptr when it is not set.
+static const char *env(const char *name) { return getenv(name); }
+
+// Returns a test variable as a number, 0 when it is not set.
+static int envInt(const char *name) { return env(name) ? atoi(env(name)) : 0; }
+
+// Splits a list at `separator`. An empty text gives one empty part.
+static std::vector<std::string> splitList(const std::string &text, char separator) {
+  std::vector<std::string> parts;
+  size_t from = 0;
+  for (size_t to; (to = text.find(separator, from)) != std::string::npos; from = to + 1)
+    parts.push_back(text.substr(from, to - from));
+  parts.push_back(text.substr(from));
+  return parts;
+}
+
+// The AAFs shown as tabs. The window's host asks for them through plain functions, so they are kept here.
+struct TestReels {
+  Importer *first = nullptr;
+  ImportOptions *firstOptions = nullptr;
+  bool hideFirst = false;
+  std::vector<std::unique_ptr<Importer>> more;
+  std::vector<std::unique_ptr<ImportOptions>> moreOptions;
+
+  // Returns the AAF with the index i and its options, false when there is none.
+  bool at(int i, Importer **imp, ImportOptions **opt) const {
+    if (i < 0 || i > (int)more.size()) return false;
+    *imp = i ? more[(size_t)i - 1].get() : first;
+    *opt = i ? moreOptions[(size_t)i - 1].get() : firstOptions;
+    return true;
   }
+};
+static TestReels g_reels;
+
+// What both windows can show: the update note and the error log.
+static void applyNotes(State &st) {
+  if (env("OLAAF_UPD")) st.updTag = "v0.8.1";
+  if (env("OLAAF_LOGOPEN")) st.logOpen = true;
+  if (env("OLAAF_LOGBLINK")) st.logBlinkOn = false;
+  if (const char *note = env("OLAAF_LOGNOTE")) st.logNote = note;
+  if (env("OLAAF_THEMEMENU")) st.themeMenu = true;
+}
+
+// Draws the start window; OLAAF_START=2 with AAFs opened before.
+static void paintStartTest(Importer &imp, HDC dc, const char *tip) {
+  StartData data;
+  if (envInt("OLAAF_START") == 2)
+    data.recent = {imp.session().aafPath, "/data/projectx/aaf/show_reel2.aaf", "/data/projectx/aaf/show_edit_v1.aaf"};
   State st;
-  st.imp = &imp;
-  st.opt = &opt;
-  st.host = &host;
+  st.start = &data;
   st.hwnd = (HWND)1;
-  st.merge = opt.mergeStereo;
   st.tip = tip ? tip : "";
-  st.peaks.runNow(imp.session());
-  relayout(&st); // zoomed to the (test) window
+  if (env("OLAAF_STARTHOVER")) st.startHover = 0;
+  applyNotes(st);
+  relayout(&st, kStartW, kStartH);
+  paintStart(&st, dc);
+  freeFonts(&st);
+}
+
+// Shows the whole edit with one selected, one removed and one muted event.
+static void applyFirstView(State &st) {
   double a, b;
-  sessionRange(imp.session(), &a, &b);
+  sessionRange(st.imp->session(), &a, &b);
   st.viewStart = a - (b - a) * 0.02;
   st.viewLen = (b - a) * 1.04;
   st.tcAbs = 0;
-  auto &tr = imp.session().tracks;
-  if (!tr.empty() && tr[0].clips.size() > 2) {
-    st.sel.insert(tr[0].clips[2].id);
-    imp.setExcluded({tr[0].clips[1].id}, true);
-    if (tr[0].clips.size() > 3) tr[0].clips[3].mute = true;
-    st.edited = true;
-  }
-  if (getenv("OLAAF_SHOWAUTO")) opt.showAutomation = true;
-  if (getenv("OLAAF_OPTS")) st.optsOpen = true;
-  if (getenv("OLAAF_HELP")) st.helpOpen = true;
-  if (getenv("OLAAF_LOGOPEN")) st.logOpen = true;
-  if (getenv("OLAAF_LOGBLINK")) st.logBlinkOn = false;
-  if (getenv("OLAAF_LOGNOTE")) st.logNote = getenv("OLAAF_LOGNOTE");
-  if (getenv("OLAAF_MISSING")) {
+  std::vector<Track> &tracks = st.imp->session().tracks;
+  if (tracks.empty() || tracks[0].clips.size() <= 2) return;
+  st.sel.insert(tracks[0].clips[2].id);
+  st.imp->setExcluded({tracks[0].clips[1].id}, true);
+  if (tracks[0].clips.size() > 3) tracks[0].clips[3].mute = true;
+  st.edited = true;
+}
+
+// The panels and questions over the window.
+static void applyPanels(State &st) {
+  if (env("OLAAF_OPTS")) st.optsOpen = true;
+  if (env("OLAAF_HELP")) st.helpOpen = true;
+  if (env("OLAAF_RULES")) st.rulesOpen = true;
+  if (env("OLAAF_EMBEDASK")) st.embedAsk = true;
+  if (env("OLAAF_CHOICES")) st.choicesBack = true;
+  if (env("OLAAF_MISSING")) {
     st.missingOpen = true;
-    st.missScroll = atoi(getenv("OLAAF_MISSING"));
+    st.missScroll = envInt("OLAAF_MISSING");
   }
-  if (getenv("OLAAF_RULESTEXT")) setSortRules(sortRulesFromText(getenv("OLAAF_RULESTEXT")));
-  if (const char *gn = getenv("OLAAF_NAMES")) { // test: other track names, "|" between them
-    std::string all = gn;
-    size_t i = 0, a = 0;
-    while (i < st.imp->session().tracks.size() && a <= all.size()) {
-      size_t e = all.find('|', a);
-      if (e == std::string::npos) e = all.size();
-      st.imp->session().tracks[i++].name = all.substr(a, e - a);
-      a = e + 1;
-    }
+}
+
+// The settings that change what is shown or imported.
+static void applyOptions(State &st) {
+  if (env("OLAAF_SHOWAUTO")) st.opt->showAutomation = true;
+  if (const char *path = env("OLAAF_TPL")) st.opt->trackTemplate = path;
+  if (const char *offset = env("OLAAF_TCOFF")) st.tcAbs = atof(offset);
+  if (env("OLAAF_PEAKBUSY")) st.peaks.fakeProgress(envInt("OLAAF_PEAKBUSY"), 76);
+}
+
+// Other track names (OLAAF_NAMES, with "|" between them) and sorting into folders.
+static void applySorting(State &st) {
+  std::vector<Track> &tracks = st.imp->session().tracks;
+  if (const char *rules = env("OLAAF_RULESTEXT")) setSortRules(sortRulesFromText(rules));
+  if (const char *names = env("OLAAF_NAMES")) {
+    const std::vector<std::string> list = splitList(names, '|');
+    for (size_t i = 0; i < tracks.size() && i < list.size(); i++) tracks[i].name = list[i];
   }
-  if (const char *so = getenv("OLAAF_SORTED")) {
-    opt.subFolders = atoi(so) == 2;
-    st.imp->assignDefaultFolders(opt.subFolders);
+  if (env("OLAAF_SORTED")) {
+    st.opt->subFolders = envInt("OLAAF_SORTED") == 2;
+    st.imp->assignDefaultFolders(st.opt->subFolders);
   }
-  if (getenv("OLAAF_EMBEDASK")) st.embedAsk = true;
-  if (getenv("OLAAF_RULES")) st.rulesOpen = true;
-  if (getenv("OLAAF_CLOSEFX")) {
-    st.closedFolders.insert("FX");
-    buildRows(&st);
-  }
-  if (getenv("OLAAF_TCOFF")) st.tcAbs = atof(getenv("OLAAF_TCOFF"));
-  if (getenv("OLAAF_SPLIT")) { // the first combined track split again
-    for (size_t i = 0; i < imp.session().tracks.size(); i++)
-      if (!imp.session().tracks[i].mergedFrom.empty()) {
+  if (env("OLAAF_CLOSEFX")) st.closedFolders.insert("FX");
+}
+
+// Changed tracks: split, combined, renamed or deleted, and their automation.
+static void applyTracks(State &st) {
+  Importer &imp = *st.imp;
+  std::vector<Track> &tracks = imp.session().tracks;
+  if (env("OLAAF_SPLIT")) // the first combined track split again
+    for (size_t i = 0; i < tracks.size(); i++)
+      if (!tracks[i].mergedFrom.empty()) {
         imp.splitStereo((int)i, nullptr);
         break;
       }
-    buildRows(&st);
-  }
-  if (getenv("OLAAF_VOLONLY")) st.laneShow[laneKey(&st, st.imp->session().tracks[0].uid)] = 1;
-  if (getenv("OLAAF_PAIR")) { // two mono tracks not named .L / .R, selected (OLAAF_PAIR=2: combined with C)
-    st.imp->setMergeStereo(false);
-    Session &ps = st.imp->session();
-    if (ps.tracks.size() > 4) {
-      ps.tracks[3].name = ps.tracks[3].aafName = "Boom 1";
-      ps.tracks[4].name = ps.tracks[4].aafName = "Boom 2";
+  if (env("OLAAF_VOLONLY")) st.laneShow[laneKey(&st, tracks[0].uid)] = 1;
+  if (env("OLAAF_PAIR")) { // two mono tracks not named .L / .R, selected (OLAAF_PAIR=2: combined with C)
+    imp.setMergeStereo(false);
+    if (tracks.size() > 4) {
+      tracks[3].name = tracks[3].aafName = "Boom 1";
+      tracks[4].name = tracks[4].aafName = "Boom 2";
     }
     buildRows(&st);
     st.selTracks = {3, 4};
-    if (atoi(getenv("OLAAF_PAIR")) == 2) combineSelected(&st);
+    if (envInt("OLAAF_PAIR") == 2) combineSelected(&st);
   }
-  if (getenv("OLAAF_PANSEL")) {
-    st.laneShow[laneKey(&st, st.imp->session().tracks[0].uid)] = 2;
+  if (env("OLAAF_PANSEL")) {
+    st.laneShow[laneKey(&st, tracks[0].uid)] = 2;
     st.selTracks = {0};
   }
-  if (getenv("OLAAF_RENAME")) { // the first two tracks renamed
-    imp.session().tracks[0].name = "Dialog";
-    if (imp.session().tracks.size() > 2) imp.session().tracks[2].name = "Atmo Wind";
+  if (env("OLAAF_RENAME")) {
+    tracks[0].name = "Dialog";
+    if (tracks.size() > 2) tracks[2].name = "Atmo Wind";
   }
-  if (getenv("OLAAF_RMEMPTY")) {
-    std::string done;
+  if (env("OLAAF_RMEMPTY")) {
     std::vector<std::string> names;
-    int n = imp.removeEmptyTracks(&names);
-    done = strprintf("%d empty track%s deleted: %s. Cmd/Ctrl+Z brings %s back.", n, n == 1 ? "" : "s",
-                     names.empty() ? "" : names[0].c_str(), n == 1 ? "it" : "them");
-    st.tip = done;
+    const int n = imp.removeEmptyTracks(&names);
+    st.tip = strprintf("%d empty track%s deleted: %s. Cmd/Ctrl+Z brings %s back.", n, n == 1 ? "" : "s",
+                       names.empty() ? "" : names[0].c_str(), n == 1 ? "it" : "them");
   }
-  if (getenv("OLAAF_PEAKBUSY")) st.peaks.fakeProgress(atoi(getenv("OLAAF_PEAKBUSY")), 76);
-  if (getenv("OLAAF_CHOICES")) st.choicesBack = true;
-  if (getenv("OLAAF_TPL")) st.opt->trackTemplate = getenv("OLAAF_TPL");
-  if (getenv("OLAAF_THEMEMENU")) st.themeMenu = true;
-  host.addReels = [](HWND, std::string *) { return 0; };
-  static std::vector<std::unique_ptr<Importer>> moreImp;
-  static std::vector<std::unique_ptr<ImportOptions>> moreOpt;
-  if (const char *rl = getenv("OLAAF_REELS")) { // "Name 1,Name 2,...": the same AAF as several reels
-    std::vector<std::string> names;
-    for (const char *p = rl; *p;) {
-      const char *e = strchr(p, ',');
-      names.push_back(e ? std::string(p, e) : std::string(p));
-      if (!e) break;
-      p = e + 1;
-    }
-    std::string dir = dirName(imp.session().aafPath), src = imp.session().aafPath;
-    for (size_t i = 0; i < names.size(); i++) {
-      if (i == 0) {
-        imp.session().aafPath = joinPath(dir, names[0] + ".aaf");
-        continue;
+}
+
+// Loads the same AAF once more as another reel with its own name and timecode.
+static void addReel(State &st, const std::string &from, const std::string &as) {
+  std::unique_ptr<Importer> imp(new Importer);
+  std::unique_ptr<ImportOptions> opt(new ImportOptions(*st.opt));
+  std::string err;
+  imp->load(from, *opt, &err);
+  imp->locateMedia(*opt);
+  imp->setMergeStereo(true);
+  imp->session().aafPath = as;
+  g_reels.more.push_back(std::move(imp));
+  opt->tcOffset = env("OLAAF_REELOVER") ? 0 : 3600.0 * (double)g_reels.more.size();
+  g_reels.moreOptions.push_back(std::move(opt));
+}
+
+// Several AAFs as tabs: OLAAF_REELS holds their names with commas between them.
+static void applyReels(State &st, DialogHost &host) {
+  const char *list = env("OLAAF_REELS");
+  if (!list) return;
+  const std::string path = st.imp->session().aafPath, dir = dirName(path);
+  const std::vector<std::string> names = splitList(list, ',');
+  st.imp->session().aafPath = joinPath(dir, names[0] + ".aaf");
+  for (size_t i = 1; i < names.size(); i++) addReel(st, path, joinPath(dir, names[i] + ".aaf"));
+
+  g_reels.hideFirst = env("OLAAF_HIDE0") != nullptr;
+  host.reelCount = [] { return 1 + (int)g_reels.more.size(); };
+  host.reelHidden = [](int i) { return i == 0 && g_reels.hideFirst; };
+  host.reelAt = [](int i, Importer **imp, ImportOptions **opt) { return g_reels.at(i, imp, opt); };
+  st.reelViews.resize(names.size());
+  if (env("OLAAF_REELASK")) askAboutReels(&st);
+  if (env("OLAAF_OWN")) st.opt->reelsShareTracks = false;
+  st.reel = envInt("OLAAF_SHOWREEL"); // this tab marked as the shown one
+}
+
+// The selected events dragged by OLAAF_DRAG tracks.
+static void applyEventDrag(State &st) {
+  if (!env("OLAAF_DRAG")) return;
+  buildRows(&st);
+  int track = -1;
+  if (st.sel.empty() || !st.imp->findClip(*st.sel.begin(), &track)) return;
+  st.drag = Drag::Events;
+  st.dragMoved = true;
+  st.dragFromPos = posOfTrack(&st, track);
+  st.dragRows = envInt("OLAAF_DRAG");
+  std::string why;
+  st.dragEff = freeDelta(&st, st.dragRows, &why);
+  st.dragBlocked = st.dragEff == 0;
+  st.tip = !why.empty() ? why : "Release to move the selected events to this track.";
+}
+
+// The stereo meter over the first event with a file for each side, OLAAF_GPOS seconds in (20 without it).
+static void applyStereoMeter(State &st) {
+  if (!env("OLAAF_GONIO")) return;
+  for (Track &t : st.imp->session().tracks)
+    for (Clip &c : t.clips) {
+      if (c.sources.size() != 2) continue;
+      if (env("OLAAF_SWAP")) c.swapLR = true;
+      gonioStart(&st, c);
+      st.gonioOpen = true;
+      st.playClip = c.id;
+      st.sel = {c.id};
+      const double from = env("OLAAF_GPOS") ? atof(env("OLAAF_GPOS")) : 20;
+      for (int k = 0; k < 8; k++) {
+        st.playPos = from + k * 0.03;
+        gonioUpdate(&st);
       }
-      std::unique_ptr<Importer> ri(new Importer);
-      std::unique_ptr<ImportOptions> ro(new ImportOptions(opt));
-      std::string e;
-      ri->load(src, *ro, &e);
-      ri->locateMedia(*ro);
-      ri->setMergeStereo(true);
-      ri->session().aafPath = joinPath(dir, names[i] + ".aaf");
-      ro->tcOffset = getenv("OLAAF_REELOVER") ? 0 : 3600.0 * (double)i;
-      moreImp.push_back(std::move(ri));
-      moreOpt.push_back(std::move(ro));
+      return;
     }
-    host.reelCount = []() { return 1 + (int)moreImp.size(); };
-    static bool hide0 = getenv("OLAAF_HIDE0") != nullptr;
-    host.reelHidden = [](int i) { return i == 0 && hide0; };
-    if (hide0) st.reel = 0;
-    host.reelAt = [](int i, Importer **ri, ImportOptions **ro) {
-      if (i == 0) {
-        *ri = firstImp;
-        *ro = firstOpt;
-        return true;
-      }
-      if (i < 1 || i - 1 >= (int)moreImp.size()) return false;
-      *ri = moreImp[(size_t)i - 1].get();
-      *ro = moreOpt[(size_t)i - 1].get();
-      return true;
-    };
-    st.reelViews.resize(1 + moreImp.size());
-    if (getenv("OLAAF_REELASK")) { // the question after adding AAFs
-      std::vector<Session> ss;
-      std::vector<std::string> names2;
-      for (int i = 0; i < 1 + (int)moreImp.size(); i++) {
-        Importer *ri;
-        ImportOptions *ro;
-        host.reelAt(i, &ri, &ro);
-        ss.push_back(ri->session());
-        names2.push_back(reelLabel(ri->session(), i));
-      }
-      std::vector<std::string> nl = reelNumberLabels(names2);
-      if (nl.empty()) nl = reelShortLabels(names2);
-      for (size_t k = 0; k < nl.size(); k++)
-        st.reelAskNames += (k == 0 ? "" : k + 1 == nl.size() ? " and " : ", ") + nl[k];
-      st.reelAskRelated = reelsBelongTogether(ss, &st.reelAskWhy);
-      st.reelAsk = true;
-    }
-    if (getenv("OLAAF_OWN")) opt.reelsShareTracks = false;
-    if (const char *sr = getenv("OLAAF_SHOWREEL")) st.reel = atoi(sr); // header test: this tab marked as the shown one
+}
+
+// What the mouse and the timeline show: solo, hover, a long hint, the zoom.
+static void applyMouseAndZoom(State &st) {
+  std::vector<Track> &tracks = st.imp->session().tracks;
+  if (env("OLAAF_LONGNAME") && tracks.size() > 1) {
+    tracks[0].name = "Dialog_Boom_Szene_12_Take_3_Close_Mic_Rechts";
+    tracks[1].name = "Lavalier_Anna_Szene_12_alle_Takes_mit_Wind";
   }
-  if (getenv("OLAAF_LONGNAME") && imp.session().tracks.size() > 1) {
-    imp.session().tracks[0].name = "Dialog_Boom_Szene_12_Take_3_Close_Mic_Rechts";
-    imp.session().tracks[1].name = "Lavalier_Anna_Szene_12_alle_Takes_mit_Wind";
-  }
-  if (getenv("OLAAF_SOLO"))
-    for (auto &tr : imp.session().tracks)
-      if (tr.name == getenv("OLAAF_SOLO")) st.solo.insert(tr.uid);
-  if (getenv("OLAAF_VIEW")) sscanf(getenv("OLAAF_VIEW"), "%lf,%lf", &st.viewStart, &st.viewLen);
-  if (const char *dr = getenv("OLAAF_DRAG")) { // the selection dragged by n tracks
-    buildRows(&st);
-    int t = -1;
-    if (!st.sel.empty() && imp.findClip(*st.sel.begin(), &t)) {
-      st.drag = Drag::Events;
-      st.dragMoved = true;
-      st.dragFromPos = posOfTrack(&st, t);
-      st.dragRows = atoi(dr);
-      std::string why;
-      st.dragEff = freeDelta(&st, st.dragRows, &why);
-      st.dragBlocked = st.dragEff == 0;
-      st.tip = !why.empty() ? why : "Release to move the selected events to this track.";
-    }
-  }
-  if (getenv("OLAAF_GONIO")) // the MUSIC pair, 20 s in
-    for (auto &tr : imp.session().tracks)
-      for (auto &c : tr.clips)
-        if (!st.gonioOpen && c.sources.size() == 2) {
-          if (getenv("OLAAF_SWAP")) c.swapLR = true;
-          gonioStart(&st, c);
-          st.gonioOpen = true;
-          st.playClip = c.id;
-          st.sel.clear();
-          st.sel.insert(c.id);
-          double p0 = getenv("OLAAF_GPOS") ? atof(getenv("OLAAF_GPOS")) : 20;
-          for (int k = 0; k < 8; k++) {
-            st.playPos = p0 + k * 0.03;
-            gonioUpdate(&st);
-          }
-        }
-  if (getenv("OLAAF_UPD")) st.updTag = "v0.8.1";
-  if (getenv("OLAAF_TIP")) {
+  if (const char *solo = env("OLAAF_SOLO"))
+    for (const Track &t : tracks)
+      if (t.name == solo) st.solo.insert(t.uid);
+  if (env("OLAAF_HOVER")) st.hoverRow = envInt("OLAAF_HOVER");
+  if (env("OLAAF_TIP")) {
     st.tip =
         "Where the AAF lands in REAPER. In the AAF it starts at 00:00:00:00. Click and type HH:MM:SS:FF or just the digits; Return applies, Esc cancels.";
     st.mouseLX = 640;
     st.mouseLY = 40;
   }
+  if (const char *view = env("OLAAF_VIEW")) sscanf(view, "%lf,%lf", &st.viewStart, &st.viewLen);
+  if (env("OLAAF_ZOOMSEL")) zoomToSelection(&st);
+}
+
+// The host: what REAPER would answer, with another frame rate or sample rate when a test asks for it.
+static void applyHost(DialogHost &host) {
+  host.addReels = [](HWND, std::string *) { return 0; };
   host.playTimeline = [](const std::vector<MixEvent> &, double, double) { return false; };
   host.playPreview = [](const std::vector<PreviewPart> &) { return false; };
-  st.playhead = imp.session().firstClip() + 9.5;
-  if (getenv("OLAAF_ZOOMSEL")) {
-    relayout(&st);
-    zoomToSelection(&st);
-  }
-  if (getenv("OLAAF_FPS"))
-    host.projectFps = [](bool *d) {
-      *d = false;
+  if (env("OLAAF_FPS"))
+    host.projectFps = [](bool *drop) {
+      *drop = false;
       return 24.0;
     };
-  if (getenv("OLAAF_SR")) host.projectSrate = []() { return 44100.0; };
-  if (getenv("OLAAF_HOVER")) st.hoverRow = atoi(getenv("OLAAF_HOVER"));
-  if (getenv("OLAAF_DEST")) { // the "put on" popover with a made-up project
-    host.projectTracks = []() {
+  if (env("OLAAF_SR")) host.projectSrate = [] { return 44100.0; };
+}
+
+// The small popovers of a track. `palTrack` >= 0 opens the colors of that track, -9 drags two track names onto the first
+// folder, and any other value up to -2 opens the folders of track (-2 - palTrack).
+static void applyPopover(State &st, DialogHost &host, int palTrack) {
+  if (env("OLAAF_DEST")) { // the "put on" popover with a made-up project
+    host.projectTracks = [] {
       return std::vector<std::pair<std::string, std::string>>{
           {"{1}", "DX Boom"}, {"{2}", "DX Lav"}, {"{3}", "MIX"}, {"{4}", "Music"}, {"{5}", "Atmo"}};
     };
     st.projTracks = host.projectTracks();
-    imp.session().tracks[2].target = "{3}";
-    imp.session().tracks[2].targetName = "MIX";
+    Track &t = st.imp->session().tracks[2];
+    t.target = "{3}";
+    t.targetName = "MIX";
     st.destTrack = 3;
     st.dpX = 60;
     st.dpY = 300;
@@ -298,7 +309,7 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     st.palX = 32;
     st.palY = 300;
     st.palY0 = 270;
-  } else if (palTrack == -9) { // dragging two track names onto the first folder
+  } else if (palTrack == -9) {
     st.selTracks = {2, 3};
     st.drag = Drag::Tracks;
     st.dragMoved = true;
@@ -311,20 +322,59 @@ void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, co
     st.fpY = 240;
     st.fpY0 = 210;
   }
-  if (const char *bn = getenv("OLAAF_BENCH")) { // how long one repaint takes
-    auto t0 = std::chrono::steady_clock::now();
-    int n = std::max(1, atoi(bn));
-    for (int i = 0; i < n; i++) paintImportWindow(&st, dc);
-    fprintf(stderr, "paint: %.2f ms each\n",
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n);
-  }
+}
+
+// Prints how long one repaint takes, on average over `count` of them.
+static void benchPaint(State &st, HDC dc, int count) {
+  const auto start = std::chrono::steady_clock::now();
+  for (int i = 0; i < count; i++) paintImportWindow(&st, dc);
+  const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
+  fprintf(stderr, "paint: %.2f ms each\n", took.count() / count);
+}
+
+// Prints which area answers a click at "x,y" (layout pixels).
+static void printHit(State &st, const char *at) {
+  int x = 0, y = 0;
+  sscanf(at, "%d,%d", &x, &y);
+  const Hit *h = hitAt(&st, (int)(st.ox + x * st.scale), (int)(st.oy + y * st.scale));
+  fprintf(stderr, "hit at %d,%d: id %d idx %d\n", x, y, h ? h->id : -1, h ? h->idx : -1);
+}
+
+// Test builds only (tests/render_dialog.cpp): renders a window into any HDC, for checking the layout without REAPER.
+// `palTrack` opens one of the small popovers (see applyPopover); environment variables pick the other states.
+void dialogPaintTest(Importer &imp, ImportOptions &opt, HDC dc, int palTrack, const char *tip) {
+  if (env("OLAAF_START")) return paintStartTest(imp, dc, tip);
+
+  g_reels.first = &imp;
+  g_reels.firstOptions = &opt;
+  static DialogHost host;
+  State st;
+  st.imp = &imp;
+  st.opt = &opt;
+  st.host = &host;
+  st.hwnd = (HWND)1;
+  st.merge = opt.mergeStereo;
+  st.tip = tip ? tip : "";
+  st.peaks.runNow(imp.session());
+  relayout(&st); // zoomed to the (test) window
+
+  applyFirstView(st);
+  applyNotes(st);
+  applyPanels(st);
+  applyOptions(st);
+  applySorting(st);
+  applyTracks(st);
+  applyHost(host);
+  applyReels(st, host);
+  applyEventDrag(st);
+  applyStereoMeter(st);
+  st.playhead = imp.session().firstClip() + 9.5;
+  applyMouseAndZoom(st);
+  applyPopover(st, host, palTrack);
+
+  if (env("OLAAF_BENCH")) benchPaint(st, dc, std::max(1, envInt("OLAAF_BENCH")));
   paintImportWindow(&st, dc);
-  if (const char *hp = getenv("OLAAF_HITAT")) { // which hit answers a click at x,y (logical px)
-    int x = 0, y = 0;
-    sscanf(hp, "%d,%d", &x, &y);
-    const Hit *h = hitAt(&st, (int)(st.ox + x * st.scale), (int)(st.oy + y * st.scale));
-    fprintf(stderr, "hit at %d,%d: id %d idx %d\n", x, y, h ? (int)h->id : -1, h ? h->idx : -1);
-  }
+  if (const char *at = env("OLAAF_HITAT")) printHit(st, at);
 }
 
 } // namespace olaaf

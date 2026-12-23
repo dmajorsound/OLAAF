@@ -81,27 +81,31 @@ void paintEmbedAsk(State *st, const Gfx &g) {
       {"Items only", H_EMBED_SKIP, "Show the events without waveforms. Nothing is unpacked until the import.", false});
 }
 
-// Several AAFs: do they look like one film? Then asks whether they share tracks.
+// Joins names for a sentence: "A", "A and B", "A, B and C".
+static std::string joinNames(std::vector<std::string> names) {
+  if (names.size() < 2) return joinText(names, "");
+  const std::string last = names.back();
+  names.pop_back();
+  return joinText(names, ", ") + " and " + last;
+}
+
+// Asks whether several AAFs share their tracks. Whether they look like one film (numbered reels, the same track layout)
+// decides which answer is suggested.
 void askAboutReels(State *st) {
-  // One film (numbered reels, the same track layout)? Then ask: same tracks or their own?
-  std::vector<Session> ss;
+  std::vector<Session> sessions;
   std::vector<std::string> names;
   for (int i : shownReels(st)) {
-    Importer *ri;
-    ImportOptions *ro;
-    if (!reelAt(st, i, &ri, &ro)) continue;
-    ss.push_back(ri->session());
-    names.push_back(reelLabel(ri->session(), i));
+    Importer *imp;
+    ImportOptions *opt;
+    if (!reelAt(st, i, &imp, &opt)) continue;
+    sessions.push_back(imp->session());
+    names.push_back(reelLabel(imp->session(), i));
   }
-  if (ss.size() >= 2) {
-    std::vector<std::string> nl = reelNumberLabels(names);
-    if (nl.empty()) nl = reelShortLabels(names);
-    st->reelAskNames.clear();
-    for (size_t k = 0; k < nl.size(); k++)
-      st->reelAskNames += (k == 0 ? "" : k + 1 == nl.size() ? " and " : ", ") + nl[k];
-    st->reelAskRelated = reelsBelongTogether(ss, &st->reelAskWhy);
-    st->reelAsk = true;
-  }
+  if (sessions.size() < 2) return;
+  const std::vector<std::string> numbered = reelNumberLabels(names);
+  st->reelAskNames = joinNames(numbered.empty() ? reelShortLabels(names) : numbered);
+  st->reelAskRelated = reelsBelongTogether(sessions, &st->reelAskWhy);
+  st->reelAsk = true;
 }
 
 // The answer: the same tracks for all AAFs, or each its own. It is one setting for every tab.
