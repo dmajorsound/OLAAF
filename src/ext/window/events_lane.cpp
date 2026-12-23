@@ -102,8 +102,7 @@ static bool missesFile(State *st, const Clip &c) {
   const std::vector<Media> &media = st->imp->session().media;
   return std::any_of(c.sources.begin(), c.sources.end(), [&](const auto &src) {
     if (src.media < 0 || src.media >= (int)media.size()) return false;
-    const Media &m = media[(size_t)src.media];
-    return m.kind != MediaKind::Embedded && m.foundPath.empty();
+    return media[(size_t)src.media].isMissing();
   });
 }
 

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "../../core/sort_rules.h"
 #include "../../core/util.h"
 #include "../theme.h"
 #include "edits.h"

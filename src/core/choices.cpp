@@ -7,6 +7,7 @@
 // applying choices that no longer fit.
 
 #include "choices.h"
+#include "sort_rules.h"
 #include "util.h"
 
 #include <algorithm>

@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../../core/choices.h"
+#include "../../core/sort_rules.h"
 #include "../../core/util.h"
 #include "../dialog.h"
 #include "../theme.h"
@@ -42,16 +43,6 @@ static const char *env(const char *name) { return getenv(name); }
 
 // Returns a test variable as a number, 0 when it is not set.
 static int envInt(const char *name) { return env(name) ? atoi(env(name)) : 0; }
-
-// Splits a list at `separator`. An empty text gives one empty part.
-static std::vector<std::string> splitList(const std::string &text, char separator) {
-  std::vector<std::string> parts;
-  size_t from = 0;
-  for (size_t to; (to = text.find(separator, from)) != std::string::npos; from = to + 1)
-    parts.push_back(text.substr(from, to - from));
-  parts.push_back(text.substr(from));
-  return parts;
-}
 
 // The AAFs shown as tabs. The window's host asks for them through plain functions, so they are kept here.
 struct TestReels {
@@ -137,7 +128,7 @@ static void applySorting(State &st) {
   std::vector<Track> &tracks = st.imp->session().tracks;
   if (const char *rules = env("OLAAF_RULESTEXT")) setSortRules(sortRulesFromText(rules));
   if (const char *names = env("OLAAF_NAMES")) {
-    const std::vector<std::string> list = splitList(names, '|');
+    const std::vector<std::string> list = splitText(names, '|');
     for (size_t i = 0; i < tracks.size() && i < list.size(); i++) tracks[i].name = list[i];
   }
   if (env("OLAAF_SORTED")) {
@@ -203,7 +194,7 @@ static void applyReels(State &st, DialogHost &host) {
   const char *list = env("OLAAF_REELS");
   if (!list) return;
   const std::string path = st.imp->session().aafPath, dir = dirName(path);
-  const std::vector<std::string> names = splitList(list, ',');
+  const std::vector<std::string> names = splitText(list, ',');
   st.imp->session().aafPath = joinPath(dir, names[0] + ".aaf");
   for (size_t i = 1; i < names.size(); i++) addReel(st, path, joinPath(dir, names[i] + ".aaf"));
 

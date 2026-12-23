@@ -33,12 +33,23 @@ endif()
 add_library(olaaf_core STATIC
   src/core/aaf_reader.cpp
   src/core/audiofile.cpp
-  src/core/importer.cpp
-  src/core/peaks.cpp
-  src/core/report.cpp
-  src/core/track_template.cpp
   src/core/choices.cpp
+  src/core/envelope.cpp
+  src/core/importer.cpp
+  src/core/importer_events.cpp
+  src/core/importer_folders.cpp
+  src/core/importer_media.cpp
+  src/core/importer_stereo.cpp
+  src/core/media_finder.cpp
+  src/core/media_preparer.cpp
+  src/core/model.cpp
+  src/core/peaks.cpp
   src/core/reels.cpp
+  src/core/report.cpp
+  src/core/sort_rules.cpp
+  src/core/track_chunks.cpp
+  src/core/track_names.cpp
+  src/core/track_template.cpp
   src/core/util.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(olaaf_core PUBLIC aaf Threads::Threads)

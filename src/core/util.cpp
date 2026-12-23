@@ -1,14 +1,12 @@
 // OLAAF - AAF import for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The helpers declared in util.h, plus the small model helpers (Session::firstClip and the timecode conversions)
-// declared in model.h. All file system access goes through std::filesystem with UTF-8 paths, so names with umlauts
-// and other non-ASCII characters work on Windows too.
+// The helpers declared in util.h. All file system access goes through std::filesystem with UTF-8 paths, so names with
+// umlauts and other non-ASCII characters work on Windows too.
 
 #include <cstdlib>
 #include <vector>
 #include "util.h"
-#include "model.h"
 
 #include <algorithm>
 #include <cmath>
@@ -297,6 +295,16 @@ void indexFolder(const std::string &dir, int maxDepth, std::vector<std::pair<std
   }
 }
 
+// Splits a text at every `separator`. An empty text gives one empty part.
+std::vector<std::string> splitText(const std::string &text, char separator) {
+  std::vector<std::string> parts;
+  size_t from = 0;
+  for (size_t to; (to = text.find(separator, from)) != std::string::npos; from = to + 1)
+    parts.push_back(text.substr(from, to - from));
+  parts.push_back(text.substr(from));
+  return parts;
+}
+
 // Joins the parts with `separator` between them.
 std::string joinText(const std::vector<std::string> &parts, const std::string &separator) {
   std::string out;
@@ -313,76 +321,6 @@ std::string strprintf(const char *fmt, ...) {
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
   return buf;
-}
-
-// ---- Model helpers (declared in model.h) ----
-
-// Returns the position of the earliest clip on any track, or the composition start when there are no clips.
-double Session::firstClip() const {
-  double f = 0;
-  bool any = false;
-  for (auto &t : tracks)
-    for (auto &c : t.clips)
-      if (!any || c.pos < f) {
-        f = c.pos;
-        any = true;
-      }
-  return any ? f : start;
-}
-
-// Formats seconds as timecode "HH:MM:SS:FF" (with a leading "-" for negative times). A tiny epsilon keeps exact frame
-// positions from rounding down to the previous frame.
-std::string formatTC(double seconds, double fps) {
-  bool neg = seconds < 0;
-  if (neg) seconds = -seconds;
-  int ifps = (int)std::lround(fps);
-  long long frames = (long long)std::floor(seconds * fps + 1e-6);
-  int ff = (int)(frames % ifps);
-  long long tot = frames / ifps;
-  return strprintf("%s%02lld:%02lld:%02lld:%02d", neg ? "-" : "", tot / 3600, (tot / 60) % 60, tot % 60, ff);
-}
-
-// Parses typed timecode into seconds. It accepts "10:00:00:00", "10;00;00;00", "10.00.00.00" and plain digits
-// ("10000000", or "1000" = 00:00:10:00). Fields are filled from the right (frames, seconds, minutes, hours) like a
-// timecode keypad. Returns false for anything that is not a valid timecode at this frame rate.
-bool parseTC(const std::string &s, double fps, double *seconds) {
-  // Remove spaces and an optional sign first.
-  std::string t;
-  for (char c : s)
-    if (c != ' ' && c != '\t') t += c;
-  bool neg = !t.empty() && t[0] == '-';
-  if (!t.empty() && (t[0] == '-' || t[0] == '+')) t.erase(0, 1);
-  if (t.empty()) return false;
-
-  // Split into digit groups at ":", ";" or ".".
-  std::vector<std::string> groups(1);
-  for (char c : t) {
-    if (c >= '0' && c <= '9') groups.back() += c;
-    else if (c == ':' || c == ';' || c == '.') groups.emplace_back();
-    else return false;
-  }
-  int v[4] = {0, 0, 0, 0}; // frames, seconds, minutes, hours
-
-  // Plain digits: pad to eight on the left and read them as HHMMSSFF. Separated groups: the last group is the frames.
-  if (groups.size() == 1) {
-    std::string d = groups[0];
-    if (d.size() > 8) return false;
-    d = std::string(8 - d.size(), '0') + d;
-    for (int i = 0; i < 4; i++) v[3 - i] = atoi(d.substr((size_t)i * 2, 2).c_str());
-  } else {
-    if (groups.size() > 4) return false;
-    for (size_t i = 0; i < groups.size(); i++) {
-      const std::string &g = groups[groups.size() - 1 - i];
-      if (g.size() > 3) return false;
-      v[i] = g.empty() ? 0 : atoi(g.c_str());
-    }
-  }
-
-  // Reject seconds or minutes above 59 and frame numbers the frame rate does not have.
-  if (v[1] > 59 || v[2] > 59 || v[0] >= (int)std::ceil(fps)) return false;
-  double sec = v[3] * 3600.0 + v[2] * 60.0 + v[1] + v[0] / fps;
-  *seconds = neg ? -sec : sec;
-  return true;
 }
 
 } // namespace olaaf

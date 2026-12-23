@@ -26,6 +26,7 @@ extern char **environ;
 #include "../core/report.h"
 #include "../core/track_template.h"
 #include "../core/reels.h"
+#include "../core/sort_rules.h"
 #include <memory>
 #include "../core/util.h"
 #include "progress.h"

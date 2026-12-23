@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "../../core/sort_rules.h"
 #include "../../core/track_template.h"
 #include "../../core/util.h"
 #include "../dialog.h"

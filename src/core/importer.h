@@ -7,11 +7,13 @@
 // tracks, moved and removed events), so that the dialog only has to draw and call it.
 
 #pragma once
-#include "aaf_reader.h"
-#include "model.h"
-
 #include <functional>
 #include <memory>
+#include <string>
+#include <vector>
+
+#include "aaf_reader.h"
+#include "model.h"
 
 namespace olaaf {
 
@@ -70,45 +72,8 @@ struct TrackChunk {
   bool isFolder = false;                 // the folder track itself
 };
 
-// Sorting tracks into folders by their names: each rule is a folder with the words that send a
-// track there ("Boom 1" -> DX, "ATMO Stereo 2" -> BG). Editable in the dialog, remembered.
-struct SortRule {
-  std::string name;
-  uint32_t color;
-  std::vector<std::string> words;
-};
-
 // Returns the folder name for an AAF's unpacked embedded audio (it changes when the AAF file changes).
 std::string embeddedCacheName(const std::string &aafPath);
-
-// Returns the built-in rules: DX, FX, MX, BG.
-std::vector<SortRule> defaultSortRules();
-
-// Sets the rules in use (an empty list means the defaults).
-void setSortRules(const std::vector<SortRule> &rules);
-
-// Turns DIA / MUS / ATMO folders of older versions into DX / MX / BG. True when something changed.
-bool migrateFolder(std::string &name, uint32_t &color);
-
-// Returns the rules in use.
-const std::vector<SortRule> &sortRules();
-
-// Writes the rules as one line of text for REAPER's settings, and reads them back.
-std::string sortRulesToText(const std::vector<SortRule> &rules);
-std::vector<SortRule> sortRulesFromText(const std::string &text);
-
-// Splits typed words at commas: "boom, lav" -> {"boom", "lav"}.
-std::vector<std::string> splitWords(const std::string &text);
-
-// Returns the folder a track belongs in, from its name; "OTHER" when no rule matches.
-std::string trackGroup(const std::string &trackName);
-
-// Finds the name of a numbered group: "FX_A_01", "fx-a 2", "FXA3.L", "(01) FX A" -> key "fxa", shown as "FX A"
-// (a name without a number is its own group). Returns false when nothing is left.
-bool numberedGroup(const std::string &trackName, std::string *key, std::string *shown);
-
-// Returns the color of a folder rule (gray for folders without one).
-uint32_t groupColor(const std::string &group);
 
 // Called with the progress (0..1) and what is being done; returning false cancels.
 using Progress = std::function<bool(double fraction, const std::string &what)>;
@@ -188,9 +153,6 @@ public:
   // Their events must line up; returns the stereo track's index, -1 (and why) if they can't be combined.
   int combineTracks(int left, int right, std::string *why);
 
-  // Returns the name a combined pair gets: what the two names share ("Boom 1" + "Boom 2" -> "Boom").
-  static std::string stereoName(const std::string &left, const std::string &right);
-
   // Splits a combined stereo track into its two mono tracks again; returns the index of the L half.
   int splitStereo(int track, std::string *why);
 
@@ -246,6 +208,12 @@ public:
 private:
   // Numbers the tracks and makes each the home of its own events.
   void assignUids();
+
+  // Gives numbered groups of tracks a folder inside theirs. Returns whether there were any.
+  bool addSubFolders();
+
+  // Notes what is lost when an .L / .R pair with this name becomes one track.
+  void warnAboutPair(const Track &left, const Track &right, const std::string &name);
 
   Session s_;
   std::unique_ptr<AafFile> aaf_;

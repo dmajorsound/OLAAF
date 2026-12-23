@@ -160,22 +160,10 @@ bool mediaThere(State *st, int mi) {
   return mi >= 0 && mi < (int)st->ex.size() && st->ex[(size_t)mi];
 }
 
-// Returns the media the import needs: those of the events that go along.
-static std::set<int> usedMedia(State *st) {
-  std::set<int> used;
-  for (auto &tr : st->imp->session().tracks)
-    if (tr.import)
-      for (auto &c : tr.clips)
-        if (!c.excluded)
-          for (auto &src : c.sources)
-            if (src.media >= 0) used.insert(src.media);
-  return used;
-}
-
 // Counts the media the import needs and how many of them are there.
 void mediaCount(State *st, int *ok, int *total) {
   *ok = *total = 0;
-  for (int mi : usedMedia(st)) {
+  for (int mi : st->imp->session().usedMedia()) {
     (*total)++;
     if (mediaThere(st, mi)) (*ok)++;
   }
@@ -190,14 +178,8 @@ COLORREF trackColorRef(State *st, const Track &t) {
 // Counts the shown AAF's tracks that come into REAPER: tracks from the AAF that are on, and added tracks that hold an
 // event.
 int tracksToImport(State *st) {
-  int ntr = 0;
-  for (auto &tr : st->imp->session().tracks) {
-    if (!tr.import) continue;
-    bool any = !tr.created;
-    for (auto &c : tr.clips) any = any || !c.excluded;
-    ntr += any;
-  }
-  return ntr;
+  const std::vector<Track> &tracks = st->imp->session().tracks;
+  return (int)std::count_if(tracks.begin(), tracks.end(), [](const Track &t) { return t.isImported(); });
 }
 
 // All open AAFs together: tracks with the same name (and the same "put on" target) share one REAPER
@@ -211,10 +193,7 @@ int totalTracks(State *st, std::string *tip) {
     if (!reelAt(st, i, &ri, &ro)) continue;
     int own = 0;
     for (auto &tr : ri->session().tracks) {
-      if (!tr.import) continue;
-      bool any = !tr.created;
-      for (auto &c : tr.clips) any = any || !c.excluded;
-      if (!any) continue;
+      if (!tr.isImported()) continue;
       own++;
       std::string k = lower(tr.name);
       while (!k.empty() && k.back() == ' ') k.pop_back();
@@ -233,7 +212,7 @@ int totalTracks(State *st, std::string *tip) {
 // Returns the media the import needs that are not there; embedded audio is always there.
 std::vector<int> missingMedia(State *st) {
   std::vector<int> out;
-  for (int mi : usedMedia(st))
+  for (int mi : st->imp->session().usedMedia())
     if (!mediaThere(st, mi)) out.push_back(mi);
   return out;
 }

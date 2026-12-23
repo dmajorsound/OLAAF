@@ -87,6 +87,9 @@ void indexFolder(const std::string &dir, int maxDepth, std::vector<std::pair<std
 
 // ---- Text ----
 
+// Splits a text at every `separator`. An empty text gives one empty part.
+std::vector<std::string> splitText(const std::string &text, char separator);
+
 // Joins the parts with `separator` between them.
 std::string joinText(const std::vector<std::string> &parts, const std::string &separator);
 

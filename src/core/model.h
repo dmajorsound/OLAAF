@@ -8,6 +8,7 @@
 
 #pragma once
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,9 @@ struct Media {
   int64_t length = 0;         // samples per channel
   int64_t timeReference = 0;  // samples since midnight (BWF), from the source mob
   void *aafEssence = nullptr; // aafiAudioEssenceFile*, used for embedded extraction
+
+  // Returns whether this is a linked file that was not found.
+  bool isMissing() const { return kind != MediaKind::Embedded && foundPath.empty(); }
 };
 
 // Which media file, and which channel of it, feeds one channel of a clip.
@@ -112,6 +116,9 @@ struct Track {
 
   // Returns whether this is one stereo track combined from an .L / .R pair of mono tracks.
   bool isCombined() const { return channels == 2 && !mergedFrom.empty(); }
+
+  // Returns whether the track comes into REAPER: it is on, and a track added in the dialog also holds an event.
+  bool isImported() const;
 };
 
 // A folder track the import creates. The key stays the same when the user renames the folder, so tracks keep
@@ -147,6 +154,13 @@ struct Session {
 
   // Returns the position of the earliest clip on any track (the composition start if there are none).
   double firstClip() const;
+
+  // Returns the media the import needs: those of the events that are not removed, on tracks that are on.
+  std::set<int> usedMedia() const;
+
+  // Return the next free clip id and track uid.
+  int nextClipId() const;
+  int nextTrackUid() const;
 };
 
 // ---- Timecode helpers ----

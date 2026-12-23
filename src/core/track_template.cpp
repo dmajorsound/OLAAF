@@ -7,6 +7,7 @@
 
 #include "track_template.h"
 #include "audiofile.h"
+#include "sort_rules.h"
 #include "util.h"
 
 #include <cstdio>

@@ -6,6 +6,7 @@
 #pragma once
 #include <vector>
 
+#include "../../core/sort_rules.h"
 #include "gfx.h"
 #include "state.h"
 
