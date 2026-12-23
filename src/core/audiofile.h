@@ -6,6 +6,8 @@
 // MXF or big-endian AIFF from an AAF directly, so such files are rewritten losslessly as Broadcast WAV.
 
 #pragma once
+#include "model.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -29,6 +31,7 @@ struct PcmInfo {
   int bits = 0;
   bool isFloat = false;
   bool bigEndian = false;  // AIFF
+  bool signed8 = false;    // 8 bit samples are signed (AIFF), not unsigned (WAV)
   uint64_t dataOffset = 0; // byte offset of the first sample
   uint64_t dataBytes = 0;
   int64_t timeReference = -1; // BWF / MXF timecode in samples since midnight, -1 = none
@@ -50,6 +53,9 @@ struct PcmInfo {
 bool readWavInfo(const std::string &path, PcmInfo *out);
 bool readAiffInfo(const std::string &path, PcmInfo *out);
 bool readMxfInfo(const std::string &path, PcmInfo *out);
+
+// Reads a file as the kind it is; everything but AIFF and MXF is read as WAV.
+bool readPcmInfo(const std::string &path, MediaKind kind, PcmInfo *out);
 
 // Reads sample frames of a WAV / AIFF / MXF file, whatever the MXF layout (one block, frame-wrapped
 // packets, AES3). The bytes come in the file's sample format (bits, byte order as in the PcmInfo).

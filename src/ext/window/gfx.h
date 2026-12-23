@@ -14,6 +14,19 @@
 
 namespace olaaf {
 
+// A solid brush for many fills in one color, deleted with this object.
+class Brush {
+public:
+  explicit Brush(COLORREF c) : brush_(CreateSolidBrush(c)) {}
+  ~Brush() { DeleteObject(brush_); }
+  Brush(const Brush &) = delete;
+  Brush &operator=(const Brush &) = delete;
+  operator HBRUSH() const { return brush_; }
+
+private:
+  HBRUSH brush_;
+};
+
 // Drawing in layout pixels: every call scales by `s` and shifts by the origin, so the painting code never deals with
 // device pixels.
 struct Gfx {
@@ -29,6 +42,7 @@ struct Gfx {
 
   // Fills a rectangle.
   void fill(double l, double t, double r, double b, COLORREF c) const;
+  void fill(double l, double t, double r, double b, const Brush &brush) const;
 
   // Draws a rectangle with a 1 px border.
   void box(double l, double t, double r, double b, COLORREF line, COLORREF in) const;

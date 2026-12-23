@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include "../../core/envelope.h"
@@ -108,65 +110,79 @@ void paintFade(const Gfx &g, double a, double b, double y0, double y1, int shape
   olPolyline(g.dc, curve.data(), (int)curve.size() / 2, lineC, 0.75 * g.s); // a fine line, as in REAPER
 }
 
-// The waveform of one event: one lane per channel for mono and stereo (two small waveforms for
-// L+R), multichannel events as one combined lane. Drawn as soon as the background reader has the file.
+// ---- Waveforms ----
+
+// One channel of a file whose waveform is drawn.
+struct WaveChannel {
+  std::shared_ptr<const PeakOverview> peaks; // nullptr: not read yet, or not a PCM file
+  int channel;
+};
+using WaveLane = std::vector<WaveChannel>; // the channels one lane shows (the highest of them)
+
+// Returns what the lanes of an event show: one lane per channel for mono and stereo (two small waveforms for L + R),
+// multichannel events as one combined lane.
+static std::vector<WaveLane> waveLanes(const State *st, const Clip &c) {
+  std::vector<WaveLane> lanes;
+  for (const Source &src : c.sources) {
+    if (src.media < 0) continue;
+    const auto peaks = st->peaks.overview(src.media);
+    if (src.channel > 0) {
+      lanes.push_back({{peaks, src.channel - 1}});
+      continue;
+    }
+    if (!peaks) continue;
+    if (c.sources.size() == 1 && peaks->channels == 2) { // one stereo file, or one side of it
+      if (c.chanMode != 4) lanes.push_back({{peaks, 0}});
+      if (c.chanMode != 3) lanes.push_back({{peaks, 1}});
+      continue;
+    }
+    WaveLane all;
+    for (int k = 0; k < peaks->channels; k++) all.push_back({peaks, k});
+    lanes.push_back(std::move(all));
+  }
+  if (c.swapLR && lanes.size() == 2) std::swap(lanes[0], lanes[1]); // shown as it will be imported
+  for (; lanes.size() > 2; lanes.pop_back()) lanes[0].insert(lanes[0].end(), lanes.back().begin(), lanes.back().end());
+  return lanes;
+}
+
+// Returns the highest level a lane shows between two source times, -1 when none of its files was read.
+static float laneLevel(const WaveLane &lane, double t0, double t1) {
+  float level = -1;
+  for (const WaveChannel &ch : lane)
+    if (ch.peaks) level = std::max(level, ch.peaks->peak(ch.channel, t0, t1));
+  return level;
+}
+
+// Returns how far the fades turn an event down at a time counted from its start: they shape the waveform too, as in
+// REAPER.
+static double fadesAt(const Clip &c, double time) {
+  double gain = 1.0;
+  if (c.fadeIn.len > 0 && time < c.fadeIn.len) gain *= fadeGain(c.fadeIn.shape, time / c.fadeIn.len);
+  if (c.fadeOut.len > 0 && c.len - time < c.fadeOut.len)
+    gain *= fadeGain(c.fadeOut.shape, (c.len - time) / c.fadeOut.len);
+  return gain;
+}
+
+// Draws the waveform of one event as soon as the background reader has the file: one column per device pixel.
 void paintWave(State *st, const Gfx &g, const Clip &c, double l, double t, double r, double b, double clipX, double spp,
                COLORREF col) {
   if (r - l < 3 || b - t < 4) return;
-  struct Lane {
-    int media, chan;
-  };
-  std::vector<std::vector<Lane>> lanes; // each lane: the channels it shows (max of them)
-  for (auto &src : c.sources) {
-    if (src.media < 0) continue;
-    if (src.channel > 0) {
-      lanes.push_back({{src.media, src.channel - 1}});
-    } else {
-      int n = st->peaks.channels(src.media);
-      if (n <= 0) continue;
-      if (c.sources.size() == 1 && n == 2) {
-        if (c.chanMode == 3) lanes.push_back({{src.media, 0}});
-        else if (c.chanMode == 4) lanes.push_back({{src.media, 1}});
-        else {
-          lanes.push_back({{src.media, 0}});
-          lanes.push_back({{src.media, 1}});
-        }
-      } else {
-        std::vector<Lane> all;
-        for (int k = 0; k < n; k++) all.push_back({src.media, k});
-        lanes.push_back(all);
-      }
-    }
-  }
-  if (c.swapLR && lanes.size() == 2) std::swap(lanes[0], lanes[1]); // shown as it will be imported
-  if (lanes.size() > 2) {                                           // multichannel: one combined lane
-    std::vector<Lane> all;
-    for (auto &ln : lanes) all.insert(all.end(), ln.begin(), ln.end());
-    lanes.assign(1, all);
-  }
-  if (lanes.empty()) return;
-  double top = t + 1, laneH = (b - t - 2) / lanes.size();
-  double gain = std::max(0.0, c.gain);
-  double step = 1.0 / st->scale; // one device pixel
+  const std::vector<WaveLane> lanes = waveLanes(st, c);
+  const double top = t + 1, laneH = (b - t - 2) / (double)lanes.size();
+  const double step = 1.0 / st->scale, gain = std::max(0.0, c.gain);
+  const Brush brush(col);
   for (size_t i = 0; i < lanes.size(); i++) {
-    double mid = top + laneH * (i + 0.5), half = laneH / 2 - (lanes.size() > 1 ? 0.5 : 0);
-    if (lanes.size() > 1 && i > 0)
-      g.fill(l + 2, top + laneH * i, r, top + laneH * i + std::max(step, 0.5), mixColor(col, kPanel, 0.6));
+    const double laneT = top + laneH * (double)i, mid = top + laneH * ((double)i + 0.5);
+    const double half = laneH / 2 - (lanes.size() > 1 ? 0.5 : 0);
+    if (i > 0) g.fill(l + 2, laneT, r, laneT + std::max(step, 0.5), mixColor(col, kPanel, 0.6));
     for (double x = l; x < r; x += step) {
-      double s0 = c.srcOffset + (x - clipX) * spp, s1 = s0 + step * spp;
-      float pk = -1;
-      for (auto &ln : lanes[i]) pk = std::max(pk, st->peaks.peak(ln.media, ln.chan, s0, s1));
-      if (pk < 0) return; // not read yet (or not a PCM file)
-      double fg = 1.0;    // the fades shape the waveform too, as in REAPER
-      if (st->opt->fades) {
-        double tc = (x - clipX) * spp;
-        if (c.fadeIn.len > 0 && tc < c.fadeIn.len) fg *= fadeGain(c.fadeIn.shape, tc / c.fadeIn.len);
-        if (c.fadeOut.len > 0 && c.len - tc < c.fadeOut.len)
-          fg *= fadeGain(c.fadeOut.shape, (c.len - tc) / c.fadeOut.len);
-      }
-      double a = std::sqrt(std::min(1.0, pk * gain * fg)); // square root: quiet passages stay visible
-      double h = std::max(a * half, 0.5 * step);
-      g.fill(x, mid - h, x + step, mid + h, col);
+      const double time = (x - clipX) * spp, source = c.srcOffset + time;
+      const float level = laneLevel(lanes[i], source, source + step * spp);
+      if (level < 0) return;
+      const double fades = st->opt->fades ? fadesAt(c, time) : 1.0;
+      const double height = std::sqrt(std::min(1.0, level * gain * fades)); // square root: quiet passages stay visible
+      const double h = std::max(height * half, 0.5 * step);
+      g.fill(x, mid - h, x + step, mid + h, brush);
     }
   }
 }

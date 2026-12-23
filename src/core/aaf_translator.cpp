@@ -66,15 +66,6 @@ static Envelope toEnvelope(const aafiAudioGain *gain, double start, double lengt
 // Converts an AAF pan (0 = left, 0.5 = center, 1 = right) into REAPER's -1..1.
 static double toPan(double aafPan) { return aafPan * 2.0 - 1.0; }
 
-// Guesses the kind of a linked media file from the extension in its URI.
-static MediaKind kindFromUri(const std::string &uri) {
-  const std::string ext = lower(fileExt(uri));
-  if (ext == "wav" || ext == "bwf" || ext == "wave") return MediaKind::Wav;
-  if (ext == "aif" || ext == "aiff" || ext == "aifc") return MediaKind::Aiff;
-  if (ext == "mxf") return MediaKind::Mxf;
-  return MediaKind::Unknown;
-}
-
 // ---- The session ----
 
 void AafTranslator::run(const std::string &path) {
@@ -119,7 +110,7 @@ void AafTranslator::readMedia() {
     m.name = text(file->name);
     m.originalUri = text(file->original_file_path);
     m.foundPath = text(file->usable_file_path);
-    m.kind = file->is_embedded ? MediaKind::Embedded : kindFromUri(m.originalUri);
+    m.kind = file->is_embedded ? MediaKind::Embedded : mediaKindOf(m.originalUri);
     m.channels = file->channels ? file->channels : 1;
     m.sampleRate = file->samplerate ? (int)file->samplerate : s_.sampleRate;
     m.bits = file->samplesize ? file->samplesize : s_.bits;

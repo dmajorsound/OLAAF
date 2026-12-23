@@ -25,6 +25,9 @@ struct Fade {
 // What a media file is, which decides whether it can be used as it is or needs converting or extracting.
 enum class MediaKind { Wav, Aiff, Mxf, Embedded, Unknown };
 
+// Guesses what a file is from its extension; Unknown when it isn't one of the above.
+MediaKind mediaKindOf(const std::string &path);
+
 // One audio file referenced by the AAF (one essence), linked on disk or embedded in the AAF.
 struct Media {
   std::string name;        // name shown in the editor

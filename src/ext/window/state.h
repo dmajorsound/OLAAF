@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../../core/choices.h"
+#include "../../core/pcm_reader.h"
 #include "../../core/peaks.h"
 #include "../../core/track_template.h"
 #include "../dialog.h"

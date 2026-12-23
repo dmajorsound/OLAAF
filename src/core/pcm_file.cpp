@@ -12,6 +12,12 @@
 
 namespace olaaf {
 
+bool readPcmInfo(const std::string &path, MediaKind kind, PcmInfo *out) {
+  if (kind == MediaKind::Mxf) return readMxfInfo(path, out);
+  if (kind == MediaKind::Aiff) return readAiffInfo(path, out);
+  return readWavInfo(path, out);
+}
+
 bool PcmFile::open(const std::string &path, const PcmInfo &info) {
   close();
   f_ = openUtf8(path, "rb");

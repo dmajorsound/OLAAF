@@ -100,8 +100,7 @@ void MediaPreparer::extract(Media &m) {
 // Rewrites MXF or AIFF as Broadcast WAV with its timecode. When that fails, the event gets the file as it is.
 void MediaPreparer::convert(Media &m) {
   PcmInfo info;
-  const bool readable = m.kind == MediaKind::Mxf ? readMxfInfo(m.foundPath, &info) : readAiffInfo(m.foundPath, &info);
-  if (!readable) {
+  if (!readPcmInfo(m.foundPath, m.kind, &info)) {
     s_.warnings.push_back("\"" + baseName(m.foundPath) + "\": " + info.error + ".");
     m.outPath = m.foundPath;
     return;

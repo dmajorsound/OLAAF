@@ -110,7 +110,7 @@ bool readAiffInfo(const std::string &path, PcmInfo *o) {
     o->error = "not an AIFF file";
     return false;
   }
-  o->bigEndian = true;
+  o->bigEndian = o->signed8 = true;
   bool haveComm = false, haveData = false;
   for (;;) {
     unsigned char ch[8];

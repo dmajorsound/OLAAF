@@ -20,20 +20,18 @@
 namespace olaaf {
 
 // Fills a rectangle.
-void Gfx::fill(double l, double t, double r, double b, COLORREF c) const {
+void Gfx::fill(double l, double t, double r, double b, COLORREF c) const { fill(l, t, r, b, Brush(c)); }
+
+void Gfx::fill(double l, double t, double r, double b, const Brush &brush) const {
   RECT rc = R(l, t, r, b);
-  HBRUSH br = CreateSolidBrush(c);
-  FillRect(dc, &rc, br);
-  DeleteObject(br);
+  FillRect(dc, &rc, brush);
 }
 
 // Draws a rectangle with a 1 px border.
 void Gfx::box(double l, double t, double r, double b, COLORREF line, COLORREF in) const {
   fill(l, t, r, b, line);
   RECT rc = {X(l) + 1, Y(t) + 1, X(r) - 1, Y(b) - 1};
-  HBRUSH br = CreateSolidBrush(in);
-  FillRect(dc, &rc, br);
-  DeleteObject(br);
+  FillRect(dc, &rc, Brush(in));
 }
 
 // Draws one line of text, vertically centered in the rectangle and shortened with an ellipsis when it does not fit.

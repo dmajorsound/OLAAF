@@ -7,7 +7,7 @@
 
 #include <cstdlib>
 
-#include "../../core/peaks.h"
+#include "../../core/peak_overview.h"
 #include "../../core/util.h"
 #include "../clipboard.h"
 #include "../system_open.h"
@@ -77,7 +77,7 @@ DialogHost makeHost() {
 
   // Waveforms and embedded audio unpacked for the dialog go only into this REAPER session's temp folder and are
   // deleted after the import (or when the window closes without one). Nothing goes into REAPER's own folders.
-  PeakCache::setDiskFolder(joinPath(sessionTempFolder(), "peaks"));
+  setPeakFolder(joinPath(sessionTempFolder(), "peaks"));
   h.embeddedDir = [](const std::string &aafPath) {
     return joinPath(joinPath(sessionTempFolder(), "embedded"), embeddedCacheName(aafPath));
   };

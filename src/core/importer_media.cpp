@@ -82,14 +82,6 @@ void Importer::saveEmbeddedCache(const std::string &dir) const {
 
 // ---- Linked files ----
 
-// Guesses what a file is from its extension.
-static MediaKind kindOfFile(const std::string &path) {
-  const std::string ext = lower(fileExt(path));
-  if (ext == "mxf") return MediaKind::Mxf;
-  if (ext == "aif" || ext == "aiff" || ext == "aifc") return MediaKind::Aiff;
-  return MediaKind::Wav;
-}
-
 // Finds every linked media file and the video on disk. Embedded audio is skipped; nothing is written.
 void Importer::locateMedia(const ImportOptions &opt) {
   MediaFinder finder(opt.searchFolders, s_.aafPath);
@@ -98,7 +90,9 @@ void Importer::locateMedia(const ImportOptions &opt) {
   for (Media &m : s_.media) {
     if (m.kind == MediaKind::Embedded || fileExists(m.foundPath)) continue;
     m.foundPath = finder.find(m.originalUri);
-    if (!m.foundPath.empty() && m.kind == MediaKind::Unknown) m.kind = kindOfFile(m.foundPath);
+    if (m.foundPath.empty() || m.kind != MediaKind::Unknown) continue;
+    m.kind = mediaKindOf(m.foundPath);
+    if (m.kind == MediaKind::Unknown) m.kind = MediaKind::Wav;
   }
 }
 

@@ -13,6 +13,14 @@
 
 namespace olaaf {
 
+MediaKind mediaKindOf(const std::string &path) {
+  const std::string ext = lower(fileExt(path));
+  if (ext == "wav" || ext == "bwf" || ext == "wave") return MediaKind::Wav;
+  if (ext == "aif" || ext == "aiff" || ext == "aifc") return MediaKind::Aiff;
+  if (ext == "mxf") return MediaKind::Mxf;
+  return MediaKind::Unknown;
+}
+
 bool Track::isImported() const {
   if (!import) return false;
   return !created || std::any_of(clips.begin(), clips.end(), [](const Clip &c) { return !c.excluded; });

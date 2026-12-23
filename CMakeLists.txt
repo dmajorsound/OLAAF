@@ -47,6 +47,9 @@ add_library(olaaf_core STATIC
   src/core/model.cpp
   src/core/mxf_reader.cpp
   src/core/pcm_file.cpp
+  src/core/pcm_reader.cpp
+  src/core/peak_overview.cpp
+  src/core/peak_store.cpp
   src/core/peaks.cpp
   src/core/reel_combiner.cpp
   src/core/reels.cpp
