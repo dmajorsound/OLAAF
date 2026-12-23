@@ -278,10 +278,14 @@ uint32_t groupColor(const std::string &g) {
 }
 
 // Finds a folder by its key (declared in model.h).
-Folder *Session::folder(const std::string &key) {
-  for (auto &f : folders)
+const Folder *Session::folder(const std::string &key) const {
+  for (const Folder &f : folders)
     if (f.key == key) return &f;
   return nullptr;
+}
+
+Folder *Session::folder(const std::string &key) {
+  return const_cast<Folder *>(static_cast<const Session *>(this)->folder(key));
 }
 
 // Sorts every track into a folder by its name. With subFolders, numbered groups of at least two tracks get a folder
@@ -1562,10 +1566,7 @@ std::vector<TrackChunk> Importer::trackChunks(const ImportOptions &opt) const {
       // Clip gain on the item, or folded into the track envelope (not when that envelope is not written).
       bool onItem = opt.clipGain && (!opt.clipGainToTrack || !envToTrack);
       // An event of one side of a combined stereo track is panned hard to its side.
-      double itemPan = (t.channels == 2 && !t.mergedFrom.empty() && k.sources.size() == 1) ? (k.side == 1   ? -1.0
-                                                                                              : k.side == 2 ? 1.0
-                                                                                                            : 0.0)
-                                                                                           : 0.0;
+      double itemPan = (t.isCombined() && k.sources.size() == 1) ? (k.side == 1 ? -1.0 : k.side == 2 ? 1.0 : 0.0) : 0.0;
       c += "VOLPAN " + num(onItem ? k.gain : 1.0) + " " + num(itemPan) + " 1 -1\n";
       c += "SOFFS " + num(k.srcOffset) + "\n";
       if (k.chanMode) c += strprintf("CHANMODE %d\n", k.chanMode);

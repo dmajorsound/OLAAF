@@ -93,7 +93,7 @@ void toggleStereo(State *st, int idx) {
     if (idx < 0 || idx >= (int)s.tracks.size()) return;
     std::string why;
     if (st->playClip || st->playTL) stopPlay(st);
-    bool combined = s.tracks[(size_t)idx].channels == 2 && !s.tracks[(size_t)idx].mergedFrom.empty();
+    bool combined = s.tracks[(size_t)idx].isCombined();
     int r = combined ? st->imp->splitStereo(idx, &why) : st->imp->combineStereo(idx, &why);
     if (r < 0) {
       if (!st->undo.empty()) st->undo.pop_back(); // nothing changed
@@ -163,7 +163,7 @@ void combineSelected(State *st) {
   if (st->selTracks.size() == 1) { // one track: combine with its .L / .R partner, or split a combined one
     int t = *st->selTracks.begin();
     if (t >= 0 && t < (int)s.tracks.size() &&
-        ((s.tracks[(size_t)t].channels == 2 && !s.tracks[(size_t)t].mergedFrom.empty()) ||
+        (s.tracks[(size_t)t].isCombined() ||
          st->imp->stereoPartner(t) >= 0)) {
       pushUndo(st);
       toggleStereo(st, t);

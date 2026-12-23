@@ -71,6 +71,9 @@ bool srMismatch(State *st, double *projSr = nullptr);
 // Formats a frame rate as a number: whole rates without decimals.
 std::string fpsShort(double f);
 
+// Returns the color a track is drawn in: its own, that of its folder, or a plain blue.
+COLORREF trackColorRef(State *st, const Track &t);
+
 // Is a media file there?
 bool mediaThere(State *st, int mi);
 

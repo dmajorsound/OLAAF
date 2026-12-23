@@ -109,6 +109,9 @@ struct Track {
   std::string aafName;            // the name in the AAF (shown under a renamed track); "" for tracks added here
   double panL = -1.0, panR = 1.0; // the pans the halves had (to split the track again)
   std::string group;              // key of the folder it goes into (Session::folders), "" = no folder
+
+  // Returns whether this is one stereo track combined from an .L / .R pair of mono tracks.
+  bool isCombined() const { return channels == 2 && !mergedFrom.empty(); }
 };
 
 // A folder track the import creates. The key stays the same when the user renames the folder, so tracks keep
@@ -140,6 +143,7 @@ struct Session {
 
   // Returns the folder with this key, or nullptr.
   Folder *folder(const std::string &key);
+  const Folder *folder(const std::string &key) const;
 
   // Returns the position of the earliest clip on any track (the composition start if there are none).
   double firstClip() const;

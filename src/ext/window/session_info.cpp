@@ -17,6 +17,7 @@
 #include "../../core/reels.h"
 #include "../../core/util.h"
 #include "../dialog.h"
+#include "colors.h"
 #include "state.h"
 
 namespace olaaf {
@@ -178,6 +179,12 @@ void mediaCount(State *st, int *ok, int *total) {
     (*total)++;
     if (mediaThere(st, mi)) (*ok)++;
   }
+}
+
+// Returns the color a track is drawn in: its own, that of its folder, or a plain blue.
+COLORREF trackColorRef(State *st, const Track &t) {
+  const uint32_t color = st->imp->trackColor(t, *st->opt);
+  return color ? rgbToRef(color) : RGB(0x7f, 0x9c, 0xd8);
 }
 
 // Counts the shown AAF's tracks that come into REAPER: tracks from the AAF that are on, and added tracks that hold an

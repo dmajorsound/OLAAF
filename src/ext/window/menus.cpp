@@ -37,7 +37,7 @@ static void trackMenu(State *st, POINT screen, int idx) {
       stereo = true;
       sw = sw && c.swapLR;
     }
-  bool combined = tr.channels == 2 && !tr.mergedFrom.empty();
+  bool combined = tr.isCombined();
   int partner = combined ? -1 : st->imp->stereoPartner(idx);
   HMENU m = CreatePopupMenu();
   menuAdd(m, 1, tr.name, false);

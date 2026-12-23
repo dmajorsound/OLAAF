@@ -11,6 +11,9 @@ namespace olaaf {
 // Stops listening; the timeline playhead goes back to where it started, as in REAPER.
 void stopPlay(State *st);
 
+// Returns where the timeline playhead is; until it is set the first time, at the first event.
+double playheadTime(const State *st);
+
 // Listen to the timeline from the playhead: every imported event, mixed.
 void toggleTimeline(State *st);
 

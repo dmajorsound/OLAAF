@@ -19,6 +19,8 @@
 
 namespace olaaf {
 
+double playheadTime(const State *st) { return st->playhead < 0 ? st->imp->session().firstClip() : st->playhead; }
+
 // Stops listening; the timeline playhead goes back to where it started, as in REAPER.
 void stopPlay(State *st) {
   if ((st->playClip || st->playTL) && st->host && st->host->stopPreview) st->host->stopPreview();
@@ -55,7 +57,7 @@ void toggleTimeline(State *st) {
       return out;
     };
     auto volEnv = envOf(tr.volEnv), panEnv = envOf(tr.panEnv);
-    bool combined = tr.channels == 2 && !tr.mergedFrom.empty();
+    bool combined = tr.isCombined();
     for (auto &c : tr.clips) {
       if (c.excluded || c.mute) continue;
       bool pair = c.sources.size() == 2;
@@ -88,7 +90,7 @@ void toggleTimeline(State *st) {
       }
     }
   }
-  if (st->playhead < 0) st->playhead = s.firstClip();
+  st->playhead = playheadTime(st);
   if (evs.empty() || !st->host->playTimeline(evs, st->playhead, end)) {
     st->tip =
         "Nothing to play here: the audio isn't found, or REAPER can't read it directly (it is converted on import).";
