@@ -11,9 +11,10 @@
 // removes folders, so the log stays until the system clears its temp folder.
 
 #include "errorlog.h"
-#include "update.h"
-#include "../core/audiofile.h"
+
 #include "../core/util.h"
+#include "system_open.h"
+#include "update.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -22,19 +23,12 @@
 #include <ctime>
 #include <filesystem>
 #include <mutex>
-#include <thread>
 
 #ifdef _WIN32
 #include <windows.h>
-#include <shellapi.h>
-#include <process.h>
 #else
 #include <cerrno>
 #include <signal.h>
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-extern char **environ;
 #endif
 
 namespace olaaf {
@@ -67,16 +61,8 @@ static std::string tempFolder() {
 
 // Returns the paths of the log file, the seen-count file and this session's busy marker.
 static std::string logPath() { return joinPath(tempFolder(), "OLAAF-error-log.txt"); }
+// Returns the file that remembers how far the log has been looked at.
 static std::string seenPath() { return joinPath(tempFolder(), "OLAAF-error-log-seen.txt"); }
-
-// Returns this process's id, which tells two running REAPERs apart.
-static unsigned long processId() {
-#ifdef _WIN32
-  return (unsigned long)_getpid();
-#else
-  return (unsigned long)getpid();
-#endif
-}
 
 // Returns the busy marker's path for a process id.
 static std::string busyPath(unsigned long pid) {
@@ -97,34 +83,13 @@ static std::string nowText(const char *format = "%Y-%m-%d %H:%M:%S") {
   return buf;
 }
 
-// Reads a whole file into a string; "" when it cannot be read.
-static std::string readAll(const std::string &path) {
-  std::string out;
-  FILE *f = openUtf8(path, "rb");
-  if (!f) return out;
-  char buf[4096];
-  size_t n;
-  while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
-  fclose(f);
-  return out;
-}
-
-// Writes a string to a file, replacing it. Returns false when the file cannot be written.
-static bool writeAll(const std::string &path, const std::string &text) {
-  FILE *f = openUtf8(path, "wb");
-  if (!f) return false;
-  bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
-  ok = fclose(f) == 0 && ok;
-  return ok;
-}
-
 // Writes the entries and the seen count to their files. The caller holds g_mu. Writing at once keeps the log on disk
 // even when REAPER goes down right after.
 static void saveLocked() {
   std::string text;
   for (auto &e : g_entries) text += e.when + "\t" + (e.serious ? "" : kMinorMark) + e.what + "\n";
-  writeAll(logPath(), text);
-  writeAll(seenPath(), std::to_string(g_seen) + "\n");
+  writeWholeFile(logPath(), text);
+  writeWholeFile(seenPath(), std::to_string(g_seen) + "\n");
 }
 
 // Reads the entries and the seen count from their files, once. The caller holds g_mu.
@@ -132,15 +97,11 @@ static void loadLocked() {
   if (g_loaded) return;
   g_loaded = true;
   g_entries.clear();
-  std::string text = readAll(logPath());
-  size_t p = 0;
-  while (p < text.size()) {
-    size_t e = text.find('\n', p);
-    if (e == std::string::npos) e = text.size();
-    std::string line = text.substr(p, e - p);
-    p = e + 1;
+  std::string text;
+  readWholeFile(logPath(), &text);
+  for (const std::string &line : splitText(text, '\n')) {
     size_t tab = line.find('\t');
-    if (tab == std::string::npos || line.empty()) continue;
+    if (tab == std::string::npos) continue;
     LogEntry entry{line.substr(0, tab), line.substr(tab + 1), true};
     if (entry.what.rfind(kMinorMark, 0) == 0) {
       entry.what = entry.what.substr(strlen(kMinorMark));
@@ -148,7 +109,8 @@ static void loadLocked() {
     }
     g_entries.push_back(entry);
   }
-  g_seen = std::max(0, std::min((int)g_entries.size(), atoi(readAll(seenPath()).c_str())));
+  readWholeFile(seenPath(), &text);
+  g_seen = std::max(0, std::min((int)g_entries.size(), atoi(text.c_str())));
 }
 
 // Adds an entry and drops the oldest ones past kMaxEntries. The caller holds g_mu.
@@ -202,7 +164,8 @@ static void collectEndedSessionsLocked() {
     std::string path = joinPath(dir, name);
 
     // The marker holds when the task started and what it was: "2026-12-14 08:12:03<TAB>reading an AAF".
-    std::string text = readAll(path);
+    std::string text;
+    readWholeFile(path, &text);
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
     size_t tab = text.find('\t');
     std::string when = tab == std::string::npos ? nowText() : text.substr(0, tab);
@@ -240,7 +203,7 @@ void logError(const std::string &message, bool serious) {
 // Writes or removes this session's busy marker (see errorlog.h).
 void errorLogBusy(const std::string &task) {
   if (task.empty()) removePath(busyPath(processId()));
-  else writeAll(busyPath(processId()), nowText() + "\t" + task + "\n");
+  else writeWholeFile(busyPath(processId()), nowText() + "\t" + task + "\n");
 }
 
 // Returns a copy of the entries (see errorlog.h).
@@ -255,13 +218,6 @@ int errorLogCount() {
   std::lock_guard<std::mutex> l(g_mu);
   loadLocked();
   return (int)g_entries.size();
-}
-
-// Returns the number of entries nobody has looked at yet (see errorlog.h).
-int errorLogUnseen() {
-  std::lock_guard<std::mutex> l(g_mu);
-  loadLocked();
-  return (int)g_entries.size() - g_seen;
 }
 
 // Returns the number of serious entries nobody has looked at yet (see errorlog.h). The unseen entries are the newest
@@ -329,7 +285,7 @@ bool errorLogSave(const std::string &path, std::string *error) {
   }
   text = crlf;
 #endif
-  if (writeAll(path, text)) return true;
+  if (writeWholeFile(path, text)) return true;
   if (error) *error = "The file could not be written: " + anonymizeText(path);
   return false;
 }
@@ -355,26 +311,7 @@ static std::string mailEncode(const std::string &s) {
 // shell is involved, so nothing else can be started from here.
 static void openMail(const std::string &url) {
   if (url.rfind("mailto:" OLAAF_SUPPORT_MAIL "?", 0) != 0) return;
-#ifdef _WIN32
-  int n = MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, NULL, 0);
-  std::vector<wchar_t> w((size_t)n);
-  MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, w.data(), n);
-  ShellExecuteW(NULL, L"open", w.data(), NULL, NULL, SW_SHOWNORMAL);
-#else
-#ifdef __APPLE__
-  const char *tool = "/usr/bin/open";
-#else
-  const char *tool = "xdg-open";
-#endif
-  pid_t pid;
-  char *argv[] = {(char *)tool, (char *)url.c_str(), NULL};
-  if (posix_spawnp(&pid, tool, NULL, NULL, argv, environ) == 0) {
-    std::thread([pid]() {
-      int st;
-      waitpid(pid, &st, 0);
-    }).detach();
-  }
-#endif
+  openWithSystem(url);
 }
 
 // Saves the log, shows the file and opens an email to support (see errorlog.h).

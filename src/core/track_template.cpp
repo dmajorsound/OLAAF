@@ -6,7 +6,7 @@
 // unchanged.
 
 #include "track_template.h"
-#include "audiofile.h"
+#include "sort_rules.h"
 #include "util.h"
 
 #include <cstdio>
@@ -67,16 +67,11 @@ std::vector<TemplateTrack> parseTrackTemplate(const std::string &text) {
 // Reads and parses a .RTrackTemplate file. Returns false with a readable message when the file can't be opened or
 // holds no tracks.
 bool readTrackTemplate(const std::string &path, std::vector<TemplateTrack> *out, std::string *error) {
-  FILE *f = openUtf8(path, "rb");
-  if (!f) {
+  std::string text;
+  if (!readWholeFile(path, &text)) {
     if (error) *error = "The track template " + baseName(path) + " can't be opened.";
     return false;
   }
-  std::string text;
-  char buf[65536];
-  size_t n;
-  while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
-  fclose(f);
   *out = parseTrackTemplate(text);
   if (out->empty()) {
     if (error) *error = baseName(path) + " holds no tracks.";

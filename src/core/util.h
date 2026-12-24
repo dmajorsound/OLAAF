@@ -7,6 +7,7 @@
 
 #pragma once
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -37,8 +38,20 @@ std::string joinPath(const std::string &a, const std::string &b);
 // True when the path names an existing regular file.
 bool fileExists(const std::string &path);
 
+// True when the path names an existing folder.
+bool folderExists(const std::string &path);
+
 // Creates a folder and all missing parent folders. True when the folder exists afterwards.
 bool makeDirs(const std::string &path);
+
+// Opens a file with a UTF-8 path on every platform (Windows needs the wide-character API for that).
+FILE *openUtf8(const std::string &path, const char *mode);
+
+// Reads a whole file into `text`, which is empty when the file cannot be opened (returns false then).
+bool readWholeFile(const std::string &path, std::string *text);
+
+// Writes a text as a file, replacing it. Returns false when it cannot be written completely.
+bool writeWholeFile(const std::string &path, const std::string &text);
 
 // Renames or moves a file or folder; an existing `to` is replaced. True on success.
 bool renamePath(const std::string &from, const std::string &to);
@@ -50,8 +63,8 @@ void removePath(const std::string &path);
 // most maxBytes.
 void trimFolder(const std::string &dir, uint64_t maxBytes);
 
-// The same for a folder of folders: whole subfolders are deleted, the least recently changed first.
-void trimSubfolders(const std::string &dir, uint64_t maxBytes);
+// Returns this process's id, which tells two running REAPERs apart.
+unsigned long processId();
 
 // Returns the folder for this REAPER's working files in the system temp folder
 // ("OLAAF-<process id>"). The folder is not created here.
@@ -89,6 +102,17 @@ void indexFolder(const std::string &dir, int maxDepth, std::vector<std::pair<std
                  size_t maxFiles = 400000);
 
 // ---- Text ----
+
+// Splits a text at every `separator`. An empty text gives one empty part.
+std::vector<std::string> splitText(const std::string &text, char separator);
+
+// Joins the parts with `separator` between them.
+std::string joinText(const std::vector<std::string> &parts, const std::string &separator);
+
+// The 64-bit FNV-1a hash: short, fast and the same on every platform and run, which is all a file name or a fingerprint
+// needs. A second text can go on from the hash of the first.
+constexpr uint64_t kHashStart = 1469598103934665603ull;
+uint64_t textHash(const std::string &text, uint64_t hash = kHashStart);
 
 // printf into a std::string (up to 4095 characters).
 std::string strprintf(const char *fmt, ...);

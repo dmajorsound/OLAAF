@@ -21,7 +21,7 @@ struct ReadOptions {
 // extracted from it after loading.
 class AafFile {
 public:
-  AafFile();
+  AafFile() = default;
   ~AafFile();
   AafFile(const AafFile &) = delete;
   AafFile &operator=(const AafFile &) = delete;

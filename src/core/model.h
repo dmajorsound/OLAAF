@@ -8,6 +8,7 @@
 
 #pragma once
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,10 +25,12 @@ struct Fade {
 // What a media file is, which decides whether it can be used as it is or needs converting or extracting.
 enum class MediaKind { Wav, Aiff, Mxf, Embedded, Unknown };
 
+// Guesses what a file is from its extension; Unknown when it isn't one of the above.
+MediaKind mediaKindOf(const std::string &path);
+
 // One audio file referenced by the AAF (one essence), linked on disk or embedded in the AAF.
 struct Media {
   std::string name;        // name shown in the editor
-  std::string uniqueName;  // unique, safe for file names
   std::string originalUri; // as written in the AAF (file:///...)
   std::string foundPath;   // where we found it on disk (empty = missing)
   std::string outPath;     // file REAPER will use (after copy / conversion)
@@ -38,6 +41,9 @@ struct Media {
   int64_t length = 0;         // samples per channel
   int64_t timeReference = 0;  // samples since midnight (BWF), from the source mob
   void *aafEssence = nullptr; // aafiAudioEssenceFile*, used for embedded extraction
+
+  // Returns whether this is a linked file that was not found.
+  bool isMissing() const { return kind != MediaKind::Embedded && foundPath.empty(); }
 };
 
 // Which media file, and which channel of it, feeds one channel of a clip.
@@ -110,6 +116,12 @@ struct Track {
   std::string aafName;            // the name in the AAF (shown under a renamed track); "" for tracks added here
   double panL = -1.0, panR = 1.0; // the pans the halves had (to split the track again)
   std::string group;              // key of the folder it goes into (Session::folders), "" = no folder
+
+  // Returns whether this is one stereo track combined from an .L / .R pair of mono tracks.
+  bool isCombined() const { return channels == 2 && !mergedFrom.empty(); }
+
+  // Returns whether the track comes into REAPER: it is on, and a track added in the dialog also holds an event.
+  bool isImported() const;
 };
 
 // A folder track the import creates. The key stays the same when the user renames the folder, so tracks keep
@@ -141,9 +153,17 @@ struct Session {
 
   // Returns the folder with this key, or nullptr.
   Folder *folder(const std::string &key);
+  const Folder *folder(const std::string &key) const;
 
   // Returns the position of the earliest clip on any track (the composition start if there are none).
   double firstClip() const;
+
+  // Returns the media the import needs: those of the events that are not removed, on tracks that are on.
+  std::set<int> usedMedia() const;
+
+  // Return the next free clip id and track uid.
+  int nextClipId() const;
+  int nextTrackUid() const;
 };
 
 // ---- Timecode helpers ----

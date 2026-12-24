@@ -1,6 +1,10 @@
 # olAAF REAPER extension: reaper_olaaf.dll / .dylib / .so
 
-set(EXT_SRC main.cpp progress.cpp dialog.cpp theme.cpp logo.cpp fonts.cpp round.cpp update.cpp errorlog.cpp)
+set(EXT_SRC main.cpp progress.cpp native_window.cpp theme.cpp logo.cpp fonts.cpp round.cpp update.cpp errorlog.cpp
+    system_open.cpp clipboard.cpp)
+file(GLOB WINDOW_SRC CONFIGURE_DEPENDS window/*.cpp) # the start window and the import window, one file per part
+file(GLOB REAPER_SRC CONFIGURE_DEPENDS reaper/*.cpp) # everything that uses REAPER's API, except the entry point
+list(APPEND EXT_SRC ${WINDOW_SRC} ${REAPER_SRC})
 if(WIN32 OR APPLE)
   list(APPEND EXT_SRC fonts_data.cpp) # Mulish and Red Hat Mono, embedded
 endif()
@@ -30,6 +34,9 @@ if(APPLE)
 elseif(UNIX)
   set_target_properties(reaper_olaaf PROPERTIES SUFFIX ".so")
   target_link_libraries(reaper_olaaf PRIVATE pthread dl)
+  # Why (2026-12-23, bug, PR 5): a source file missing from the list above linked without an error on Linux and would
+  # only have failed inside REAPER. Now the build stops, as it does on Windows.
+  target_link_options(reaper_olaaf PRIVATE -Wl,--no-undefined)
 endif()
 
 # update check over HTTPS: WinHTTP on Windows, the system libcurl on macOS (and Linux, if present)
@@ -45,7 +52,7 @@ elseif(UNIX)
 endif()
 
 # a check run by the GitHub build: downloads a released installer the way the update note does
-add_executable(olaaf_update_test ../../tests/update_download.cpp update.cpp)
+add_executable(olaaf_update_test ../../tests/update_download.cpp update.cpp system_open.cpp)
 set_target_properties(olaaf_update_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 if(WIN32)
   target_link_libraries(olaaf_update_test PRIVATE winhttp shell32)

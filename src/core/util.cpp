@@ -1,21 +1,21 @@
 // OLAAF - AAF import for REAPER
 // Copyright (C) 2026 dmajorsound. Licensed under the GNU GPL v2 or later.
 //
-// The helpers declared in util.h, plus the small model helpers (Session::firstClip and the timecode conversions)
-// declared in model.h. All file system access goes through std::filesystem with UTF-8 paths, so names with umlauts
-// and other non-ASCII characters work on Windows too.
+// The helpers declared in util.h. All file system access goes through std::filesystem with UTF-8 paths, so names with
+// umlauts and other non-ASCII characters work on Windows too.
 
-#include <cstdlib>
-#include <vector>
 #include "util.h"
-#include "model.h"
+
+#include "wide.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
-#include <chrono>
+#include <vector>
 #ifdef _WIN32
 #include <process.h>
 #else
@@ -96,6 +96,11 @@ bool fileExists(const std::string &path) {
   return !path.empty() && fs::is_regular_file(P(path), ec);
 }
 
+bool folderExists(const std::string &path) {
+  std::error_code ec;
+  return !path.empty() && fs::is_directory(P(path), ec);
+}
+
 // Reads a file's size and last write time. The time is only compared with earlier stamps of the same file, so its
 // unit does not matter.
 bool fileStamp(const std::string &path, uint64_t *size, int64_t *changed) {
@@ -107,6 +112,34 @@ bool fileStamp(const std::string &path, uint64_t *size, int64_t *changed) {
   *size = (uint64_t)sz;
   *changed = (int64_t)t.time_since_epoch().count();
   return true;
+}
+
+// Opens a file with a UTF-8 path. On Windows the path and mode are converted to wide characters, because fopen there
+// expects the local code page.
+FILE *openUtf8(const std::string &path, const char *mode) {
+#ifdef _WIN32
+  return _wfopen(olWide(path).c_str(), olWide(mode).c_str());
+#else
+  return fopen(path.c_str(), mode);
+#endif
+}
+
+bool readWholeFile(const std::string &path, std::string *text) {
+  text->clear();
+  FILE *f = openUtf8(path, "rb");
+  if (!f) return false;
+  char part[65536];
+  size_t n;
+  while ((n = fread(part, 1, sizeof(part), f)) > 0) text->append(part, n);
+  fclose(f);
+  return true;
+}
+
+bool writeWholeFile(const std::string &path, const std::string &text) {
+  FILE *f = openUtf8(path, "wb");
+  if (!f) return false;
+  const bool written = fwrite(text.data(), 1, text.size(), f) == text.size();
+  return fclose(f) == 0 && written;
 }
 
 // Renames a file or folder. Returns false on any error instead of throwing.
@@ -145,35 +178,12 @@ void trimFolder(const std::string &dir, uint64_t maxBytes) {
   }
 }
 
-// Like trimFolder, for a folder whose entries are folders. A folder's age is the newest change of any file inside it,
-// so a folder that is still in use is kept.
-void trimSubfolders(const std::string &dir, uint64_t maxBytes) {
-  std::error_code ec;
-  std::vector<std::pair<fs::file_time_type, std::pair<fs::path, uint64_t>>> dirs;
-  uint64_t total = 0;
-  for (fs::directory_iterator it(P(dir), ec), end; !ec && it != end; it.increment(ec)) {
-    std::error_code e2;
-    if (!it->is_directory(e2)) continue;
-    uint64_t sz = 0;
-    fs::file_time_type newest = it->last_write_time(e2);
-    for (fs::recursive_directory_iterator f(it->path(), e2), fe; !e2 && f != fe; f.increment(e2)) {
-      std::error_code e3;
-      if (!f->is_regular_file(e3)) continue;
-      sz += (uint64_t)f->file_size(e3);
-      auto t = f->last_write_time(e3);
-      if (!e3 && t > newest) newest = t;
-    }
-    dirs.push_back({newest, {it->path(), sz}});
-    total += sz;
-  }
-  if (total <= maxBytes) return;
-  std::sort(dirs.begin(), dirs.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-  for (auto &d : dirs) {
-    if (total <= maxBytes) break;
-    std::error_code e4;
-    fs::remove_all(d.second.first, e4);
-    if (!e4) total -= d.second.second;
-  }
+unsigned long processId() {
+#ifdef _WIN32
+  return (unsigned long)_getpid();
+#else
+  return (unsigned long)getpid();
+#endif
 }
 
 // Returns "<system temp>/OLAAF-<process id>". The process id keeps two running REAPERs apart; "" when the system has
@@ -184,12 +194,7 @@ std::string sessionTempFolder() {
   std::error_code ec;
   fs::path t = fs::temp_directory_path(ec);
   if (ec || t.empty()) return "";
-#ifdef _WIN32
-  unsigned long pid = (unsigned long)_getpid();
-#else
-  unsigned long pid = (unsigned long)getpid();
-#endif
-  return (t / ("OLAAF-" + std::to_string(pid))).u8string();
+  return (t / ("OLAAF-" + std::to_string(processId()))).u8string();
 }
 
 // Deletes the OLAAF-* folders in the system temp folder whose newest file is more than a day old. A folder in use by
@@ -239,7 +244,7 @@ std::vector<std::string> listFiles(const std::string &dir) {
 bool makeDirs(const std::string &path) {
   std::error_code ec;
   fs::create_directories(P(path), ec);
-  return fs::is_directory(P(path), ec);
+  return folderExists(path);
 }
 
 // Copies a file over an existing one. Returns false on any error.
@@ -328,6 +333,29 @@ void indexFolder(const std::string &dir, int maxDepth, std::vector<std::pair<std
   }
 }
 
+// Splits a text at every `separator`. An empty text gives one empty part.
+std::vector<std::string> splitText(const std::string &text, char separator) {
+  std::vector<std::string> parts;
+  size_t from = 0;
+  for (size_t to; (to = text.find(separator, from)) != std::string::npos; from = to + 1)
+    parts.push_back(text.substr(from, to - from));
+  parts.push_back(text.substr(from));
+  return parts;
+}
+
+// Joins the parts with `separator` between them.
+std::string joinText(const std::vector<std::string> &parts, const std::string &separator) {
+  std::string out;
+  for (size_t i = 0; i < parts.size(); i++) out += (i ? separator : std::string()) + parts[i];
+  return out;
+}
+
+// FNV-1a, 64 bit.
+uint64_t textHash(const std::string &text, uint64_t hash) {
+  for (unsigned char c : text) hash = (hash ^ c) * 1099511628211ull;
+  return hash;
+}
+
 // printf-style formatting into a std::string. Longer results are cut at 4095 characters, which is plenty for names,
 // paths and report lines.
 std::string strprintf(const char *fmt, ...) {
@@ -337,76 +365,6 @@ std::string strprintf(const char *fmt, ...) {
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
   return buf;
-}
-
-// ---- Model helpers (declared in model.h) ----
-
-// Returns the position of the earliest clip on any track, or the composition start when there are no clips.
-double Session::firstClip() const {
-  double f = 0;
-  bool any = false;
-  for (auto &t : tracks)
-    for (auto &c : t.clips)
-      if (!any || c.pos < f) {
-        f = c.pos;
-        any = true;
-      }
-  return any ? f : start;
-}
-
-// Formats seconds as timecode "HH:MM:SS:FF" (with a leading "-" for negative times). A tiny epsilon keeps exact frame
-// positions from rounding down to the previous frame.
-std::string formatTC(double seconds, double fps) {
-  bool neg = seconds < 0;
-  if (neg) seconds = -seconds;
-  int ifps = (int)std::lround(fps);
-  long long frames = (long long)std::floor(seconds * fps + 1e-6);
-  int ff = (int)(frames % ifps);
-  long long tot = frames / ifps;
-  return strprintf("%s%02lld:%02lld:%02lld:%02d", neg ? "-" : "", tot / 3600, (tot / 60) % 60, tot % 60, ff);
-}
-
-// Parses typed timecode into seconds. It accepts "10:00:00:00", "10;00;00;00", "10.00.00.00" and plain digits
-// ("10000000", or "1000" = 00:00:10:00). Fields are filled from the right (frames, seconds, minutes, hours) like a
-// timecode keypad. Returns false for anything that is not a valid timecode at this frame rate.
-bool parseTC(const std::string &s, double fps, double *seconds) {
-  // Remove spaces and an optional sign first.
-  std::string t;
-  for (char c : s)
-    if (c != ' ' && c != '\t') t += c;
-  bool neg = !t.empty() && t[0] == '-';
-  if (!t.empty() && (t[0] == '-' || t[0] == '+')) t.erase(0, 1);
-  if (t.empty()) return false;
-
-  // Split into digit groups at ":", ";" or ".".
-  std::vector<std::string> groups(1);
-  for (char c : t) {
-    if (c >= '0' && c <= '9') groups.back() += c;
-    else if (c == ':' || c == ';' || c == '.') groups.emplace_back();
-    else return false;
-  }
-  int v[4] = {0, 0, 0, 0}; // frames, seconds, minutes, hours
-
-  // Plain digits: pad to eight on the left and read them as HHMMSSFF. Separated groups: the last group is the frames.
-  if (groups.size() == 1) {
-    std::string d = groups[0];
-    if (d.size() > 8) return false;
-    d = std::string(8 - d.size(), '0') + d;
-    for (int i = 0; i < 4; i++) v[3 - i] = atoi(d.substr((size_t)i * 2, 2).c_str());
-  } else {
-    if (groups.size() > 4) return false;
-    for (size_t i = 0; i < groups.size(); i++) {
-      const std::string &g = groups[groups.size() - 1 - i];
-      if (g.size() > 3) return false;
-      v[i] = g.empty() ? 0 : atoi(g.c_str());
-    }
-  }
-
-  // Reject seconds or minutes above 59 and frame numbers the frame rate does not have.
-  if (v[1] > 59 || v[2] > 59 || v[0] >= (int)std::ceil(fps)) return false;
-  double sec = v[3] * 3600.0 + v[2] * 60.0 + v[1] + v[0] / fps;
-  *seconds = neg ? -sec : sec;
-  return true;
 }
 
 } // namespace olaaf

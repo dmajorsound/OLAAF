@@ -10,7 +10,6 @@
 #include <cstdio>
 #include <ctime>
 
-#include "audiofile.h"
 #include "util.h"
 
 namespace olaaf {
@@ -138,22 +137,12 @@ std::string writeImportReport(Session &s, const ImportOptions &opt, const MediaR
     r += "  " + w + "\n";
   }
   // The technical log of the media stage, appended and then removed so only one file is left.
-  if (!rep.logPath.empty())
-    if (FILE *lf = openUtf8(rep.logPath, "rb")) {
-      r += "\n\nTechnical details\n=================\n\n";
-      char buf[65536];
-      size_t n;
-      while ((n = fread(buf, 1, sizeof(buf), lf)) > 0) r.append(buf, n);
-      fclose(lf);
-      std::remove(rep.logPath.c_str());
-    }
-
-  // Write the report in one go.
-  FILE *f = openUtf8(path, "wb");
-  if (!f) return std::string();
-  fwrite(r.data(), 1, r.size(), f);
-  fclose(f);
-  return path;
+  std::string log;
+  if (!rep.logPath.empty() && readWholeFile(rep.logPath, &log)) {
+    r += "\n\nTechnical details\n=================\n\n" + log;
+    removePath(rep.logPath);
+  }
+  return writeWholeFile(path, r) ? path : std::string();
 }
 
 } // namespace olaaf

@@ -6,6 +6,8 @@
 // MXF or big-endian AIFF from an AAF directly, so such files are rewritten losslessly as Broadcast WAV.
 
 #pragma once
+#include "model.h"
+
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -29,6 +31,7 @@ struct PcmInfo {
   int bits = 0;
   bool isFloat = false;
   bool bigEndian = false;  // AIFF
+  bool signed8 = false;    // 8 bit samples are signed (AIFF), not unsigned (WAV)
   uint64_t dataOffset = 0; // byte offset of the first sample
   uint64_t dataBytes = 0;
   int64_t timeReference = -1; // BWF / MXF timecode in samples since midnight, -1 = none
@@ -50,6 +53,9 @@ struct PcmInfo {
 bool readWavInfo(const std::string &path, PcmInfo *out);
 bool readAiffInfo(const std::string &path, PcmInfo *out);
 bool readMxfInfo(const std::string &path, PcmInfo *out);
+
+// Reads a file as the kind it is; everything but AIFF and MXF is read as WAV.
+bool readPcmInfo(const std::string &path, MediaKind kind, PcmInfo *out);
 
 // Reads sample frames of a WAV / AIFF / MXF file, whatever the MXF layout (one block, frame-wrapped
 // packets, AES3). The bytes come in the file's sample format (bits, byte order as in the PcmInfo).
@@ -74,6 +80,9 @@ public:
   int64_t read(int64_t frame, int64_t n, unsigned char *out);
 
 private:
+  void findPacket(int64_t frame);
+  int64_t readAes3(const PcmSeg &packet, int64_t first, int64_t n, unsigned char *out);
+
   FILE *f_ = nullptr;
   PcmInfo in_;
   size_t seg_ = 0; // the packet read last (reading goes forward)
@@ -94,8 +103,5 @@ bool convertToBwf(const std::string &src, const PcmInfo &in, const std::string &
 // one stereo file. Shorter sources are padded with silence.
 bool interleaveToBwf(const std::vector<std::string> &srcs, const std::vector<PcmInfo> &ins, const std::string &dst,
                      int64_t timeReference, const std::string &description, std::string *error);
-
-// Opens a file with a UTF-8 path on every platform (Windows needs the wide-character API for that).
-FILE *openUtf8(const std::string &path, const char *mode);
 
 } // namespace olaaf

@@ -7,6 +7,9 @@
 
 #include "update.h"
 
+#include "../core/wide.h"
+#include "system_open.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -18,7 +21,6 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#include <shellapi.h>
 #include <winhttp.h>
 #else
 #include <spawn.h>
@@ -286,20 +288,12 @@ void setUpdateFolder(const std::string &dir, bool save) {
 }
 
 #ifdef _WIN32
-static std::wstring wide(const std::string &s) {
-  int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, NULL, 0);
-  std::wstring w((size_t)std::max(n, 1), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
-  w.resize(wcslen(w.c_str()));
-  return w;
-}
-
 // Opens, moves and deletes files by their UTF-8 path, through the wide-character calls, so any name works on Windows.
-static FILE *openOut(const std::string &path) { return _wfopen(wide(path).c_str(), L"wb"); }
+static FILE *openOut(const std::string &path) { return _wfopen(olWide(path).c_str(), L"wb"); }
 static bool moveOver(const std::string &from, const std::string &to) {
-  return MoveFileExW(wide(from).c_str(), wide(to).c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+  return MoveFileExW(olWide(from).c_str(), olWide(to).c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
 }
-static void removeFile(const std::string &p) { DeleteFileW(wide(p).c_str()); }
+static void removeFile(const std::string &p) { DeleteFileW(olWide(p).c_str()); }
 
 // Downloads `url` into `f` with WinHTTP, counting the bytes for the progress bar. WinHTTP follows the redirect from
 // github.com to its download servers by itself. On failure `err` says why, in words the dialog shows.
@@ -312,7 +306,7 @@ static bool download(const std::string &url, FILE *f, std::string *err) {
   uc.dwHostNameLength = 256;
   uc.lpszUrlPath = path;
   uc.dwUrlPathLength = 2048;
-  std::wstring wurl = wide(url);
+  std::wstring wurl = olWide(url);
   if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) {
     *err = "bad address";
     return false;
@@ -436,7 +430,7 @@ static bool download(const std::string &, FILE *, std::string *err) {
 void openInstaller(const std::string &path) {
   if (path.empty()) return;
 #ifdef _WIN32
-  ShellExecuteW(NULL, L"open", wide(path).c_str(), NULL, NULL, SW_SHOWNORMAL);
+  openWithSystem(path);
 #elif defined(__APPLE__)
   std::thread([path]() {
     // Mounts the disk image out of sight and opens its installer right away. If that does not work, the disk image is
@@ -519,56 +513,7 @@ void openWebPage(const std::string &url) {
   if (url.compare(0, 19, "https://github.com/") != 0) return;
   for (char ch : url)
     if (ch <= ' ' || ch == '"' || ch == '\'' || ch == '`') return;
-#ifdef _WIN32
-  int n = MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, NULL, 0);
-  std::vector<wchar_t> w((size_t)n);
-  MultiByteToWideChar(CP_UTF8, 0, url.c_str(), -1, w.data(), n);
-  ShellExecuteW(NULL, L"open", w.data(), NULL, NULL, SW_SHOWNORMAL);
-#else
-#ifdef __APPLE__
-  const char *tool = "/usr/bin/open";
-#else
-  const char *tool = "xdg-open";
-#endif
-  pid_t pid;
-  char *argv[] = {(char *)tool, (char *)url.c_str(), NULL};
-  if (posix_spawnp(&pid, tool, NULL, NULL, argv, environ) == 0) {
-    std::thread([pid]() {
-      int st;
-      waitpid(pid, &st, 0);
-    }).detach();
-  }
-#endif
-}
-
-// Shows a file in Explorer or the Finder, selected. On Linux the folder that holds it is opened.
-void revealInFileBrowser(const std::string &path) {
-  if (path.empty()) return;
-#ifdef _WIN32
-  std::string q = "/select,\"";
-  for (char c : path) q += c == '/' ? '\\' : c;
-  q += "\"";
-  int n = MultiByteToWideChar(CP_UTF8, 0, q.c_str(), -1, NULL, 0);
-  std::vector<wchar_t> w((size_t)n);
-  MultiByteToWideChar(CP_UTF8, 0, q.c_str(), -1, w.data(), n);
-  ShellExecuteW(NULL, L"open", L"explorer.exe", w.data(), NULL, SW_SHOWNORMAL);
-#else
-#ifdef __APPLE__
-  const char *tool = "/usr/bin/open";
-  char *argv[] = {(char *)tool, (char *)"-R", (char *)path.c_str(), NULL};
-#else
-  const char *tool = "xdg-open";
-  std::string dir = path.substr(0, path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/'));
-  char *argv[] = {(char *)tool, (char *)dir.c_str(), NULL};
-#endif
-  pid_t pid; // No shell: the path is one argument, whatever it holds.
-  if (posix_spawnp(&pid, tool, NULL, NULL, argv, environ) == 0) {
-    std::thread([pid]() {
-      int st;
-      waitpid(pid, &st, 0);
-    }).detach();
-  }
-#endif
+  openWithSystem(url);
 }
 
 } // namespace olaaf

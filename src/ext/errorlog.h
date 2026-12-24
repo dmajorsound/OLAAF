@@ -54,10 +54,10 @@ struct BusyGuard {
 // Returns all entries, oldest first.
 std::vector<LogEntry> errorLogEntries();
 
-// Returns how many entries are in the log, how many of them nobody has looked at yet, and how many of those unseen
-// ones are serious (only these make the note blink).
+// Returns how many entries are in the log.
 int errorLogCount();
-int errorLogUnseen();
+
+// Returns how many serious entries nobody has looked at yet; only these make the note blink.
 int errorLogUnseenSerious();
 
 // Marks every entry as looked at, so the note on top stops blinking.
